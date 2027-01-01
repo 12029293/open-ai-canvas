@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:8080",
+  "cookie_name": "open_ai_canvas_session",
+  "session_token": "REPLACE_WITH_YOUR_SESSION_COOKIE_VALUE",
+  "user_id": ""
+}

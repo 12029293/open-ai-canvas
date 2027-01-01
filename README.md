@@ -207,6 +207,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -AllowPrivateHosts 192.168.1.20
 ```
 
+如需与本地便携部署一致的「隐藏窗口运行 + 编译二进制运行 + 本地在线更新器」体验，可直接运行仓库内置的便携脚本（详见 [`scripts/portable/README.md`](scripts/portable/README.md)）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\portable\start-yingce-portable.ps1
+```
+
+WorkBuddy 本地画布桥接 MCP 脚本位于 `scripts/yingce-bridge/server.py`（配置模板见同目录 `local.json.example`，真实凭证文件 `local.json` 已被 Git 忽略）。
+
 常见问题排查：
 - **提示「不允许访问本机、内网或链路本地地址」**：渠道 Base URL 指向了本机或内网 IP，但后端默认拦截私网请求。请用上面的脚本启动，或在环境变量 `CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS` 中填入对应主机 IP（不要带协议和端口）。
 - **Agent 报「Agent 执行中断，请重新发送消息」**：先确认已安装 Node.js（建议 22.19 以上）且在 `backend/agent-runtime/pi` 执行过 `npm install`；再看后端日志中的 `[Agent] session failed` 真实原因。
