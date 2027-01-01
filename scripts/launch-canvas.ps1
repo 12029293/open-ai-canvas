@@ -6,8 +6,9 @@ param()
 
 $ErrorActionPreference = "Stop"
 
-$repoRoot = "D:\yingce\open-ai-canvas-main"
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $backendDir = Join-Path $repoRoot "backend"
+$piDir = Join-Path $backendDir "agent-runtime\pi"
 $webDir = Join-Path $repoRoot "web"
 $dataDir = Join-Path $repoRoot ".local\project-workbench-debug"
 $goBuildCache = Join-Path $repoRoot ".local\cache\go-build"
@@ -48,7 +49,9 @@ if (-not (Test-PortListen 8080)) {
     New-Item -ItemType Directory -Force -Path $dataDir, $goBuildCache, $goModuleCache | Out-Null
     $env:CANVAS_BACKEND_ADDR = "127.0.0.1:8080"
     $env:CANVAS_BACKEND_DATA_DIR = $dataDir
-    $env:CANVAS_PUBLIC_BASE_URL = "https://canvas.yingce.cc.cd"
+    $env:CANVAS_PI_RUNTIME_DIR = $piDir
+    if (-not $env:CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS) { $env:CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS = "127.0.0.1,localhost" }
+    if (Test-Path -LiteralPath $cloudflaredExe) { $env:CANVAS_PUBLIC_BASE_URL = "https://canvas.yingce.cc.cd" } else { $env:CANVAS_PUBLIC_BASE_URL = "http://127.0.0.1:8080" }
     $env:GOPROXY = "https://goproxy.cn,direct"
     $env:GOCACHE = $goBuildCache
     $env:GOMODCACHE = $goModuleCache

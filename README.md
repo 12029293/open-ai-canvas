@@ -162,7 +162,8 @@
 ### 环境要求
 
 - [Bun](https://bun.sh/)：前端和文档站
-- [Go 1.25](https://go.dev/)：后端
+- [Go 1.25](https://go.dev/)：后端（启用 CGO/SQLite 需本机有 C 编译器）
+- [Node.js 22.19+](https://nodejs.org/)（自带 npm）：画布 Agent 运行时依赖，缺少或未安装其依赖会导致 Agent 启动即中断
 - Docker Compose：仅在使用容器开发时需要
 
 ### 宿主机启动
@@ -174,12 +175,18 @@ cd open-ai-canvas
 # 使用 Git 忽略的目录保存本地开发数据和缓存
 mkdir -p .local/project-workbench-debug .local/cache/go-build .local/cache/go-mod
 
-# 终端一：后端
+# 首次必须安装 Agent 运行时依赖（node_modules 不随源码分发）
+npm --prefix backend/agent-runtime/pi ci --no-audit --no-fund
+
+# 终端一：后端（渠道或网关在本机/内网时，把对应主机加入 CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS）
 cd backend
 CANVAS_BACKEND_ADDR=127.0.0.1:8080 \
 CANVAS_BACKEND_DATA_DIR=../.local/project-workbench-debug \
-GOCACHE=../.local/cache/go-build \
-GOMODCACHE=../.local/cache/go-mod \
+CANVAS_PUBLIC_BASE_URL=http://127.0.0.1:8080 \
+CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS=127.0.0.1,localhost \
+CANVAS_PI_RUNTIME_DIR="$(pwd)/agent-runtime/pi" \
+GOCACHE="$(pwd)/../.local/cache/go-build" \
+GOMODCACHE="$(pwd)/../.local/cache/go-mod" \
 go run ./cmd/server
 
 # 终端二：前端
@@ -190,11 +197,20 @@ bun run dev
 
 打开 <http://localhost:3000>。首次使用时注册管理员账号，并在设置中配置模型渠道。前端默认将 `/api` 代理到 `http://127.0.0.1:8080`；如需修改代理目标，可设置 `VITE_API_PROXY_TARGET`。
 
-Windows PowerShell 用户可在仓库根目录执行：
+Windows PowerShell 用户推荐直接运行一键脚本（自动加载 `.env`、安装前端与 Agent 运行时依赖、放行 `127.0.0.1,localhost` 本机网关并设置 `CANVAS_PI_RUNTIME_DIR`）：
 
 ```powershell
-.\scripts\start-local.ps1
+# 双击或命令行执行均可（也可运行 .\scripts\start-canvas.ps1 自动打开浏览器）
+powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
+
+# 若模型渠道或网关使用局域网 IP（如 192.168.1.20），额外放行对应主机：
+powershell -ExecutionPolicy Bypass -File .\scripts\start-local.ps1 -AllowPrivateHosts 192.168.1.20
 ```
+
+常见问题排查：
+- **提示「不允许访问本机、内网或链路本地地址」**：渠道 Base URL 指向了本机或内网 IP，但后端默认拦截私网请求。请用上面的脚本启动，或在环境变量 `CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS` 中填入对应主机 IP（不要带协议和端口）。
+- **Agent 报「Agent 执行中断，请重新发送消息」**：先确认已安装 Node.js（建议 22.19 以上）且在 `backend/agent-runtime/pi` 执行过 `npm install`；再看后端日志中的 `[Agent] session failed` 真实原因。
+- **图片报「当前比例与分辨率缺少明确的像素尺寸映射」**：所选比例在当前分辨率档位下没有配置 `imageSize.presets` 像素映射。自由像素字段会自动按比例换算，固定尺寸枚举模型请在渠道模型能力设置里补充该比例+档位的像素映射表或换用支持的尺寸档位。
 
 ### Docker 开发与本地构建
 

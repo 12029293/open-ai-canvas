@@ -560,9 +560,15 @@ func applyImageParameterValues(config *providerConfig, profile *ImageCapabilityC
 	config.Size, config.ImageResolution, config.Quality = text("size"), text("imageResolution"), text("quality")
 	config.Count, config.TransparentBackground = text("count"), text("transparentBackground")
 	if imageSizePixelOutbound(profile, config.InterfaceType) {
+		originalSize := config.Size
 		config.Size = resolveImageTaskSize(profile, config.InterfaceType, config.Size, config.ImageResolution)
 		if strings.Contains(config.Size, ":") {
-			return BadAuthRequest("当前比例与分辨率缺少明确的像素尺寸映射")
+			if fallback, ok := inferFreePixelImageSize(profile, originalSize, config.ImageResolution); ok {
+				config.Size = fallback
+			}
+		}
+		if strings.Contains(config.Size, ":") {
+			return BadAuthRequest("当前比例与分辨率缺少明确的像素尺寸映射（所选比例 " + originalSize + "，分辨率 " + config.ImageResolution + "；请在模型能力设置中补充 imageSize.presets 像素映射表，或改选已支持的比例与档位）")
 		}
 		// Free pixel parameters must carry the encoded value to the adapter;
 		// ratio enums retain their declared value for plugin validation.
@@ -583,6 +589,90 @@ func applyImageParameterValues(config *providerConfig, profile *ImageCapabilityC
 		}
 	}
 	return nil
+}
+
+// inferFreePixelImageSize 在精确 preset 未命中时，为「自由像素」size 字段（Values 为空、不限制枚举）
+// 按当前分辨率档位参考像素长边换算目标比例的 WIDTHxHEIGHT。固定枚举字段不会采用该结果，
+// 避免绕过模型已声明的尺寸白名单；像素大小仍锚定请求档位，不用低档位价格偷换高档像素。
+func inferFreePixelImageSize(profile *ImageCapabilityConfig, ratioValue string, resolution string) (string, bool) {
+	if profile == nil {
+		return "", false
+	}
+	ratio := normalizeDeclaredImageRatio(ratioValue)
+	left, right, found := strings.Cut(ratio, ":")
+	if !found {
+		return "", false
+	}
+	w, errW := strconv.Atoi(left)
+	h, errH := strconv.Atoi(right)
+	if errW != nil || errH != nil || w <= 0 || h <= 0 || w > 256 || h > 256 {
+		return "", false
+	}
+
+	tier := strings.ToLower(strings.TrimSpace(imagePresetSelectionTier(profile, resolution)))
+	if tier == "" {
+		tier = strings.ToLower(strings.TrimSpace(imagePresetDefaultTier(profile)))
+	}
+	longSide := 0
+	for _, preset := range activeImageSizePresets(profile) {
+		if tier != "" && !strings.EqualFold(strings.TrimSpace(preset.Tier), tier) {
+			continue
+		}
+		rw, rh := preset.Width, preset.Height
+		if rw <= 0 || rh <= 0 {
+			parts := strings.SplitN(strings.ToLower(strings.TrimSpace(preset.Size)), "x", 2)
+			if len(parts) != 2 {
+				continue
+			}
+			rw, _ = strconv.Atoi(parts[0])
+			rh, _ = strconv.Atoi(parts[1])
+		}
+		if rw > rh {
+			longSide = rw
+		} else {
+			longSide = rh
+		}
+		if longSide > 0 {
+			break
+		}
+	}
+	if longSide <= 0 {
+		switch tier {
+		case "1k":
+			longSide = 1024
+		case "1.5k":
+			longSide = 1536
+		case "2k":
+			longSide = 2048
+		case "4k":
+			longSide = 4096
+		default:
+			return "", false
+		}
+	}
+
+	pw, ph := 0, 0
+	if w >= h {
+		pw = longSide
+		ph = longSide * h / w
+	} else {
+		ph = longSide
+		pw = longSide * w / h
+	}
+	align16 := func(n int) int {
+		v := ((n + 8) / 16) * 16
+		if v < 64 {
+			v = 64
+		}
+		return v
+	}
+	candidate := strconv.Itoa(align16(pw)) + "x" + strconv.Itoa(align16(ph))
+	for _, field := range profile.Parameters {
+		if field.Name == "size" && field.IsEnabled() && field.Encoding == "pixels" && field.Accepts(candidate) {
+			return candidate, true
+		}
+	}
+	return "", false
 }
 
 func imagePriceSelectorForParameters(parameters []protocol.ImageParameter, intent ModelRequestIntent) map[string]string {
