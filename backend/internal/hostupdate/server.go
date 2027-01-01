@@ -1,6 +1,7 @@
 package hostupdate
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -9,12 +10,23 @@ import (
 	"strings"
 )
 
+// ManagerAPI 是 Host Updater HTTP 服务所需的最小管理器契约。
+// Linux 容器部署使用 *Manager，本地便携部署使用独立的 localupdater.Manager。
+type ManagerAPI interface {
+	Snapshot() Status
+	Check(context.Context) (Status, error)
+	SaveSources(Sources) (Status, error)
+	TestSources() (Status, error)
+	StartUpdate(string) (Status, error)
+	StartRollback(string) (Status, error)
+}
+
 type Server struct {
-	manager *Manager
+	manager ManagerAPI
 	token   string
 }
 
-func NewServer(manager *Manager, token string) (*Server, error) {
+func NewServer(manager ManagerAPI, token string) (*Server, error) {
 	if manager == nil {
 		return nil, errors.New("更新管理器不能为空")
 	}

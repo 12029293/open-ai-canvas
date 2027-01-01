@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -620,7 +621,9 @@ func (s *Service) backfillDramaSegmentTail(userID string, segment model.DramaSeg
 	if resource == nil || err != nil {
 		fields = map[string]any{"video_status": model.DramaMediaFailed, "video_error": "采用的视频已不存在，请重新采用或重新生成本段"}
 	} else if facts, inspectErr := s.inspectDramaVideo(userID, resource, segment.VideoContentDurationMs); inspectErr != nil {
-		fields = map[string]any{"video_status": model.DramaMediaFailed, "video_error": truncateRunes("采用的视频处理失败："+inspectErr.Error(), 500)}
+		// 视频文件在，但尾帧抽取失败（如运行环境不允许拉起 ffmpeg 子进程）：保持本段可用，记录提示即可。
+		log.Printf("drama adopt tail frame unavailable for segment %s: %v", segment.ID, inspectErr)
+		fields = map[string]any{"video_status": model.DramaMediaReady, "video_error": truncateRunes("尾帧抽取失败，本段未生成衔接首帧："+inspectErr.Error(), 500)}
 	} else {
 		seconds := segment.VideoSeconds
 		if facts.DurationMs > 0 {

@@ -31,10 +31,12 @@ type DramaRecommendedSettings struct {
 }
 
 const (
-	RecommendedPlanSkillID   = "shuohao-drama-factory"
-	RecommendedBibleSkillID  = "ai-film-skills-kit"
-	RecommendedScriptSkillID = "cinematic-director-kit"
-	RecommendedPromptSkillID = "ai-film-skills-kit"
+	RecommendedPlanSkillID          = "shuohao-drama-factory"
+	RecommendedBibleSkillID         = "shuohao-drama-factory"
+	RecommendedScriptSkillID        = "cinematic-director-kit"
+	RecommendedPromptSkillID        = "yingce-production-kit"
+	RecommendedDirectorAgentSkillID = "cinematic-director-kit"
+	recommendedPromptSkillPath      = "muse/muse-video-prompt-spec-v2.md"
 )
 
 func (s *Service) RecommendedDramaSettingsPreset(userID string) (DramaRecommendedSettingsPreset, error) {
@@ -55,9 +57,9 @@ func (s *Service) RecommendedDramaSettingsPreset(userID string) (DramaRecommende
 		return &DramaSkillRef{SkillID: skillID, SkillName: skill.Name, Path: path}
 	}
 	preset.Settings.PlanSkill = ref(RecommendedPlanSkillID, "references/outline-pass.md")
-	preset.Settings.BibleSkill = ref(RecommendedBibleSkillID, "asset-contracts/SKILL.md")
+	preset.Settings.BibleSkill = ref(RecommendedBibleSkillID, "references/characters-pass.md")
 	preset.Settings.ScriptSkill = ref(RecommendedScriptSkillID, "references/blocking-and-staging.md")
-	preset.Settings.PromptSkill = ref(RecommendedPromptSkillID, "storyboard-director/references/production-contract.md")
+	preset.Settings.PromptSkill = ref(RecommendedPromptSkillID, recommendedPromptSkillPath)
 	return preset, nil
 }
 

@@ -90,7 +90,10 @@ async function run() {
   const runDir = process.env.YINGCE_AGENT_RUN_DIR;
   if (!runDir || !isAbsolute(runDir)) throw new Error("Agent runtime requires a parent-owned temporary directory");
   const directoryInfo = await lstat(runDir);
-  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (directoryInfo.mode & 0o077) || (process.getuid && directoryInfo.uid !== process.getuid())) {
+  // Windows 上 Node 对目录的 stat.mode 恒带 0o777（只读属性才影响权限位），
+  // 无法用 POSIX 位判断私有；该平台的目录隔离由父进程与用户目录 ACL 保证。
+  const isWindows = process.platform === "win32";
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink() || (!isWindows && (directoryInfo.mode & 0o077)) || (process.getuid && directoryInfo.uid !== process.getuid())) {
     throw new Error("Agent runtime temporary directory is not private or is a symbolic link");
   }
   const isolatedDir = await realpath(runDir);

@@ -16,6 +16,7 @@
 | --- | --- | --- | --- |
 | `model` | 是 | 不发送 | 影策渠道的模型标识；所给上游请求样例没有 `model` 字段。 |
 | `prompt` | 是 | `prompt` | 顶层字符串字段，不放入 `input` 或 `parameters`。 |
+| `images` | 否 | `images` | 参考图片素材数组，元素为图片 URL 或 data URL；无参考图时不发送该字段。 |
 | `duration` | 是 | `duration` | 正整数秒。 |
 | `aspectRatio` | 是 | `size` | 例如 `16:9`。 |
 
@@ -23,11 +24,19 @@
 
 ```json
 {
-  "prompt": "一只小猫在草地上走动",
-  "duration": 5,
-  "size": "16:9"
+  "prompt": "@图片1 这是女主，生成她跳舞的视频",
+  "duration": 6,
+  "size": "16:9",
+  "images": ["https://example.com/reference.png"]
 }
 ```
+
+无参考图时仅发送 `prompt`、`duration`、`size` 三个字段。
+
+## 参考图约定
+
+- 协议声明 `videoReferences.layout = "images"`、`token = "@图片{n}"`：提示词中的 `@图片1`、`@图片2` 与 `images` 数组第 1、2 项按顺序对应。
+- 参考图片优先取宿主填充后的 URL，无 URL 时使用 data URL；按素材 `order` 稳定排序后写入 `images`。
 
 ## 异步任务
 
@@ -39,7 +48,7 @@
 curl -X POST "$MUSE2API_BASE_URL/v1/videos" \
   -H "Authorization: Bearer $MUSE2API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"prompt":"一只小猫在草地上走动","duration":5,"size":"16:9"}'
+  -d '{"prompt":"@图片1 这是女主，生成她跳舞的视频","duration":6,"size":"16:9","images":["https://example.com/reference.png"]}'
 
 curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
   -H "Authorization: Bearer $MUSE2API_KEY"
@@ -57,7 +66,7 @@ curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
   "apiVersion": "yingce.plugin/v2",
   "id": "muse2api-video",
   "name": "MUSE2API Async Video",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "影策",
   "description": "适配 MUSE2API 的 JSON 异步视频生成接口。",
   "permissions": [
@@ -94,6 +103,10 @@ curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
           "type": "bearer",
           "field": "apiKey"
         },
+        "videoReferences": {
+          "layout": "images",
+          "token": "@图片{n}"
+        },
         "parameters": [
           {
             "name": "model",
@@ -108,6 +121,13 @@ curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
             "required": true,
             "mapping": "prompt",
             "description": "视频提示词，作为 JSON 顶层 prompt 发送。"
+          },
+          {
+            "name": "images",
+            "type": "media[]",
+            "required": false,
+            "mapping": "reference image",
+            "description": "参考图片素材，作为 JSON 顶层 images 数组（URL 或 data URL）发送。"
           },
           {
             "name": "duration",
@@ -163,6 +183,21 @@ curl "$MUSE2API_BASE_URL/v1/videos/task_xxx" \
             },
             "size": {
               "$ref": "request.aspectRatio"
+            },
+            "images": {
+              "$omitEmpty": {
+                "$map": {
+                  "from": {
+                    "$sortByOrder": {
+                      "$ref": "request.images"
+                    }
+                  },
+                  "as": "media",
+                  "in": {
+                    "$ref": "media.value"
+                  }
+                }
+              }
             }
           }
         },

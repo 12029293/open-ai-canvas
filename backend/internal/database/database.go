@@ -59,7 +59,9 @@ func ConfigurePool(db *gorm.DB) error {
 		sqlDB.SetMaxIdleConns(10)
 		return nil
 	}
-	sqlDB.SetMaxOpenConns(8)
-	sqlDB.SetMaxIdleConns(4)
+	// SQLite 同一时刻只允许一个写者：连接池开多连接时并发写会互相撞锁（database is locked），
+	// 导致任务派发暂停、提示词/尾帧后处理写入失败。单连接把并发写排队，代价是吞吐降低，但不再报锁冲突。
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
 	return nil
 }

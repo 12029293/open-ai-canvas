@@ -64,10 +64,10 @@ func TestDramaRecommendedSettingsAcrossAccountsAndCreation(t *testing.T) {
 	if actual.Storyboard != expected.Settings.Storyboard || actual.Storyboard.SegmentMode != "auto" || actual.Storyboard.Pacing != "standard" || actual.Storyboard.CameraMotion != 3 || actual.Storyboard.SpeechRate != 4 || actual.Storyboard.LineSeconds != 4.5 || actual.EpisodeSeconds != 85 || actual.NovelDialogueMode != "adapted" || actual.EpisodeMode != "chapter" || actual.ChaptersPerEpisode != 1 || actual.MediaMode != "manual" || actual.ReviewMode != "every" || actual.VideoContinuity != "scene_tail" || actual.SoundMode != "on_set" {
 		t.Fatalf("new work did not inherit the displayed preset: %+v", actual)
 	}
-	if actual.BibleSkill == nil || actual.BibleSkill.SkillID != service.RecommendedBibleSkillID || actual.BibleSkill.Path != "asset-contracts/SKILL.md" ||
+	if actual.BibleSkill == nil || actual.BibleSkill.SkillID != service.RecommendedBibleSkillID || actual.BibleSkill.Path != "references/characters-pass.md" ||
 		actual.PlanSkill == nil || actual.PlanSkill.SkillID != service.RecommendedPlanSkillID || actual.PlanSkill.Path != "references/outline-pass.md" ||
 		actual.ScriptSkill == nil || actual.ScriptSkill.SkillID != service.RecommendedScriptSkillID || actual.ScriptSkill.Path != "references/blocking-and-staging.md" ||
-		actual.PromptSkill == nil || actual.PromptSkill.SkillID != service.RecommendedPromptSkillID || actual.PromptSkill.Path != "storyboard-director/references/production-contract.md" {
+		actual.PromptSkill == nil || actual.PromptSkill.SkillID != service.RecommendedPromptSkillID || actual.PromptSkill.Path != "muse/muse-video-prompt-spec-v2.md" {
 		t.Fatalf("shared skills were not supplied to an account with no personal skills: %+v", actual)
 	}
 	request["name"], request["budgetMicrocredits"], request["episodeMode"] = "车站", 27000, "auto"
@@ -89,8 +89,8 @@ func TestDramaRecommendedSettingsAcrossAccountsAndCreation(t *testing.T) {
 		t.Fatalf("replace draft unexpectedly reapplied the platform selection: %+v", saved)
 	}
 	for skillID, status := range map[string]int{
-		service.RecommendedBibleSkillID: model.SkillStatusRetired, service.RecommendedPlanSkillID: model.SkillStatusDisabled,
-		service.RecommendedScriptSkillID: model.SkillStatusDisabled, service.RecommendedPromptSkillID: model.SkillStatusRetired,
+		service.RecommendedBibleSkillID: model.SkillStatusRetired, service.RecommendedPromptSkillID: model.SkillStatusDisabled,
+		service.RecommendedScriptSkillID: model.SkillStatusDisabled,
 	} {
 		if err := db.Model(&model.Skill{}).Where("id = ?", skillID).Update("status", status).Error; err != nil {
 			t.Fatal(err)

@@ -307,7 +307,7 @@ func validateSkillPackageTree(files map[string][]byte) error {
 		return kernel.BadAuthRequest("技能包入口必须是 SKILL.md")
 	}
 	if len(files) > maxSkillPackageFiles {
-		return kernel.BadAuthRequest("技能包文件数量不能超过 512 个")
+		return kernel.BadAuthRequest("技能包文件数量不能超过 4096 个")
 	}
 	folders := make(map[string]struct{}, len(files))
 	for filePath := range files {

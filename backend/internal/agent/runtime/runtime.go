@@ -112,7 +112,8 @@ func Run(ctx context.Context, request ProcessRequest, bridge Bridge) error {
 	if err != nil {
 		return fmt.Errorf("open Agent runtime output: %w", err)
 	}
-	cmd.Stderr = os.Stderr
+	stderr := &tailBuffer{}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start Agent runtime: %w", err)
 	}
@@ -127,6 +128,9 @@ func Run(ctx context.Context, request ProcessRequest, bridge Bridge) error {
 		inputDone <- errors.Join(err, stdin.Close())
 	}()
 	exitErr := waitForOutput(ctx, cmd, stdout)
+	if exitErr != nil && stderr.Tail() != "" {
+		exitErr = fmt.Errorf("%w; agent runtime stderr: %s", exitErr, stderr.Tail())
+	}
 	inputErr := <-inputDone
 	if exitErr != nil {
 		return exitErr
@@ -158,6 +162,30 @@ func waitForOutput(ctx context.Context, cmd *exec.Cmd, stdout io.Reader) error {
 		return fmt.Errorf("agent runtime exited: %w", waitErr)
 	}
 	return nil
+}
+
+// tailBuffer 保留子进程 stderr 的最后几 KB，失败时写进错误里便于定位。
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+const tailBufferLimit = 4 << 10
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > tailBufferLimit {
+		b.buf = b.buf[len(b.buf)-tailBufferLimit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) Tail() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
 }
 
 func StartBridge(listenAddr, advertiseHost string, bridge Bridge) (*BridgeServer, error) {

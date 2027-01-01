@@ -114,7 +114,7 @@ func archiveFromZip(data []byte, subdir string) (skillPackageArchive, error) {
 		return skillPackageArchive{}, kernel.BadAuthRequest("ZIP 文件无法解析")
 	}
 	if len(reader.File) > maxSkillPackageFiles+64 {
-		return skillPackageArchive{}, kernel.BadAuthRequest("技能包文件数量不能超过 512 个")
+		return skillPackageArchive{}, kernel.BadAuthRequest("技能包文件数量不能超过 4096 个")
 	}
 	raw := make(map[string][]byte)
 	var total int64
@@ -237,7 +237,7 @@ func normalizeSkillArchiveRoot(raw map[string][]byte, subdir string) (map[string
 		files[filePath] = content
 	}
 	if len(files) > maxSkillPackageFiles {
-		return nil, kernel.BadAuthRequest("技能包文件数量不能超过 512 个")
+		return nil, kernel.BadAuthRequest("技能包文件数量不能超过 4096 个")
 	}
 	return files, nil
 }

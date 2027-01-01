@@ -25,9 +25,9 @@ import (
 )
 
 const (
-	maxSkillPackageBytes       = 20 << 20
+	maxSkillPackageBytes       = 64 << 20
 	maxSkillFileBytes          = 8 << 20
-	maxSkillPackageFiles       = 512
+	maxSkillPackageFiles       = 4096
 	maxSkillPreviewBytes       = 512 << 10
 	SkillPackageUploadMaxBytes = maxSkillPackageBytes + (1 << 20)
 )

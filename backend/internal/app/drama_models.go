@@ -1231,33 +1231,47 @@ func zenModelWritingGuide(profile *dramaVideoProfile) string {
 	return ""
 }
 
-// recommendedDirectorAgent guides 是导演大脑按工序选用的主手册。
-// 该技能包的文档相互引用密集，若按正文里的文件名自动展开会把全部手册一次带入，
-// 因此由这里按步骤固定带入所需方法，避免超过文本模型的输入预算。
-func recommendedDirectorAgentGuides(path, step string) []string {
-	methods := map[string][]string{
-		DramaStepPlan:   {"assets/beat-sheet-template.md", "references/production-workflow.md"},
-		DramaStepBible:  {"references/continuity-bible.md", "references/lighting-and-color.md", "references/genre-playbooks.md"},
-		DramaStepScript: {"assets/shot-plan-template.md", "references/cinematic-language.md", "references/blocking-and-staging.md", "references/production-workflow.md"},
-		DramaStepPrompt: {"assets/video-prompt-template.md", "references/prompt-lexicon.md"},
-	}
-	wanted := methods[step]
-	if path == "SKILL.md" {
-		return wanted
-	}
-	guides := make([]string, 0, len(wanted))
-	for _, method := range wanted {
-		if method != path {
-			guides = append(guides, method)
+func recommendedDirectorAgentGuides(path, step string) ([]string, bool) {
+	switch step {
+	case DramaStepPlan:
+		return []string{"assets/beat-sheet-template.md", "references/production-workflow.md"}, true
+	case DramaStepBible:
+		return []string{"references/continuity-bible.md", "references/lighting-and-color.md", "references/genre-playbooks.md"}, true
+	case DramaStepScript:
+		if path == "references/blocking-and-staging.md" || path == "SKILL.md" || path == "" {
+			return []string{"references/blocking-and-staging.md", "references/cinematic-language.md", "references/continuity-bible.md"}, true
+		}
+	case DramaStepPrompt:
+		if path == "references/blocking-and-staging.md" || path == "SKILL.md" || path == "" {
+			return []string{"references/blocking-and-staging.md", "references/prompt-lexicon.md", "assets/video-prompt-template.md"}, true
 		}
 	}
-	return guides
+	return nil, false
 }
 
 func dramaWritingGuides(skillID, path, step string, profile *dramaVideoProfile) (guides []string, curated bool) {
+	switch {
+	case skillID == RecommendedPlanSkillID && step == DramaStepPlan && (path == "references/outline-pass.md" || path == "SKILL.md" || path == ""):
+		return []string{"references/outline-pass.md", "references/outline-episode-pass.md", "references/outline-schema.md"}, true
+	case skillID == RecommendedBibleSkillID && step == DramaStepBible && (path == "references/characters-pass.md" || path == "SKILL.md" || path == ""):
+		return []string{"references/characters-pass.md", "references/characters-schema.md"}, true
+	case skillID == RecommendedScriptSkillID:
+		return recommendedDirectorAgentGuides(path, step)
+	case skillID == RecommendedPromptSkillID:
+		if step == DramaStepPrompt && (path == recommendedPromptSkillPath || path == "muse/muse-video-prompt-spec-v1.0.md" || path == "SKILL.md" || path == "") {
+			guides := []string{recommendedPromptSkillPath}
+			if path == "muse/muse-video-prompt-spec-v1.0.md" {
+				guides = append(guides, "muse/muse-video-prompt-spec-v1.0.md")
+			}
+			return guides, true
+		}
+		if guideList, ok := recommendedDirectorAgentGuides(path, step); ok {
+			return guideList, true
+		}
+	case skillID == RecommendedDirectorAgentSkillID:
+		return recommendedDirectorAgentGuides(path, step)
+	}
 	switch skillID {
-	case RecommendedScriptSkillID:
-		return recommendedDirectorAgentGuides(path, step), true
 	case "laoli-script-adaptation":
 		if path == "SKILL.md" {
 			switch step {

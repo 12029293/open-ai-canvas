@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"gorm.io/gorm"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -778,7 +779,13 @@ func (r *dramaRun) applySegmentVideo(job *model.DramaJob, task *model.Task) erro
 	}
 	if segment.TailFrameResourceID == "" {
 		tailKey := dramaTailSourceKey(resourceID, payload.ContentDurationMs)
-		if err := r.s.takeDramaTailFailure(tailKey); err != nil {
+		// 上一轮（含重试前）留在内存里的失败结果：不再直接判死作业，而是按“尾帧不可用”降级处理，
+		// 让这段视频先可用；用户点重新处理会重新提交一次真正的抽取尝试。
+		if previousErr := r.s.takeDramaTailFailure(tailKey); previousErr != nil {
+			log.Printf("drama tail frame unavailable for segment %s: %v", segment.ID, previousErr)
+			_, err = r.s.repo.UpdateDramaSegmentRevision(segment.ID, payload.Revision, map[string]any{
+				"video_status": model.DramaMediaReady, "video_error": truncateRunes("尾帧抽取失败，本段未生成衔接首帧："+previousErr.Error(), 300),
+			})
 			return err
 		}
 		s, userID, source := r.s, r.project.UserID, *segment
@@ -801,13 +808,13 @@ func (r *dramaRun) applySegmentVideo(job *model.DramaJob, task *model.Task) erro
 		}
 		if segment.TailFrameResourceID == "" {
 			if tailErr := r.s.takeDramaTailFailure(tailKey); tailErr != nil {
-				// 本机未安装 ffmpeg 时尾帧暂时抽不出来：视频已经生成并入库，先把这一段标为就绪，
-				// 后续分段缺少首帧参考只是失去衔接，不再让整条流水线卡死。
-				if _, err := exec.LookPath("ffmpeg"); err != nil && strings.Contains(strings.ToLower(tailErr.Error()), "ffmpeg") {
-					_, err = r.s.repo.UpdateDramaSegmentRevision(segment.ID, payload.Revision, map[string]any{"video_status": model.DramaMediaReady, "video_error": ""})
-					return err
-				}
-				return tailErr
+				// 尾帧暂时抽不出来（本机未安装 ffmpeg，或运行环境不允许拉起 ffmpeg 子进程）：视频已经生成并入库，
+				// 这一段先标为就绪并记一条提示，后续分段只是缺少首帧参考、失去自动衔接，不再让整条流水线卡死。
+				log.Printf("drama tail frame unavailable for segment %s: %v", segment.ID, tailErr)
+				_, err = r.s.repo.UpdateDramaSegmentRevision(segment.ID, payload.Revision, map[string]any{
+					"video_status": model.DramaMediaReady, "video_error": truncateRunes("尾帧抽取失败，本段未生成衔接首帧："+tailErr.Error(), 300),
+				})
+				return err
 			}
 			return &dramaSyncDeferred{err: &dramaPendingTail{resourceID: resourceID}}
 		}
@@ -983,6 +990,38 @@ func (s *Service) withDramaVideoFile(userID, resourceID string, fn func(resource
 	return fn(resource, input)
 }
 
+func tailFrameFfmpegArgs(input string, contentDurationMs int64) []string {
+	if contentDurationMs > 0 {
+		end := strconv.FormatFloat(float64(contentDurationMs)/1000, 'f', 3, 64)
+		filter := "trim=end=" + end + ",tpad=stop_mode=clone:stop=-1,trim=start=" + end
+		return []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-i", input, "-vf", filter, "-frames:v", "1"}
+	}
+	return []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-sseof", "-1", "-i", input}
+}
+
+// isWindowsExitStatusAccess 判断是否是 Windows 上 ffmpeg 无 stderr 直接以 5（ACCESS_DENIED）退出。
+func isWindowsExitStatusAccess(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "exit status 5") || strings.Contains(strings.ToLower(err.Error()), "access is denied")
+}
+
+func runTailFfmpegViaCmd(ffmpegBin string, args []string, output, dir string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	quoted := make([]string, 0, len(args)+4)
+	quoted = append(quoted, `"`+ffmpegBin+`"`)
+	for _, arg := range append(args, "-an", "-update", "1", "-y", output) {
+		quoted = append(quoted, `"`+strings.ReplaceAll(arg, `"`, `"`)+`"`)
+	}
+	cmd := exec.CommandContext(ctx, "cmd.exe", "/C", strings.Join(quoted, " "))
+	hideCommandWindow(cmd)
+	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	return cmd.CombinedOutput()
+}
+
 func (s *Service) saveDramaTailFrame(userID string, resource *model.Resource, input string, contentDurationMs int64) (string, error) {
 	ffmpegBin, err := renderFfmpegBinary()
 	if err != nil {
@@ -994,28 +1033,59 @@ func (s *Service) saveDramaTailFrame(userID string, resource *model.Resource, in
 	}
 	defer os.RemoveAll(dir)
 	output := filepath.Join(dir, "tail.png")
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	args := []string{"-hide_banner", "-loglevel", "error"}
+	// 尾帧抽取先按原方法（精确到剪辑点、或 -sseof -1），失败后依次尝试更宽松的末帧定位方式。
+	// 个别 Windows 进程环境下 ffmpeg 会无 stderr 直接退出 5，多一种定位方式能救回同一段视频。
+	attempts := [][]string{
+		tailFrameFfmpegArgs(input, contentDurationMs),
+		{"-hide_banner", "-loglevel", "error", "-nostdin", "-sseof", "-1", "-i", input},
+		{"-hide_banner", "-loglevel", "error", "-nostdin", "-sseof", "-0.5", "-i", input},
+	}
 	if contentDurationMs > 0 {
 		end := strconv.FormatFloat(float64(contentDurationMs)/1000, 'f', 3, 64)
-		filter := "trim=end=" + end + ",tpad=stop_mode=clone:stop=-1,trim=start=" + end
-		args = append(args, "-i", input, "-vf", filter, "-frames:v", "1")
-	} else {
-		args = append(args, "-sseof", "-1", "-i", input)
+		attempts = append(attempts, []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-ss", end, "-i", input})
 	}
-	cmd := exec.CommandContext(ctx, ffmpegBin, append(args, "-an", "-update", "1", "-y", output)...)
-	hideCommandWindow(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	var lastDetail string
+	for _, args := range attempts {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		cmd := exec.CommandContext(ctx, ffmpegBin, append(args, "-an", "-update", "1", "-y", output)...)
+		// 不附加 CREATE_NO_WINDOW：个别 Windows 环境下该标志会让 ffmpeg 子进程无输出退出 5。
+		// 以输出目录为工作目录，并携带当前进程环境，避免服务进程的 cwd 或精简环境导致 ffmpeg 无法访问文件。
+		cmd.Dir = dir
+		cmd.Env = os.Environ()
+		out, runErr := cmd.CombinedOutput()
+		cancel()
+		if runErr != nil && isWindowsExitStatusAccess(runErr) && ctx.Err() == nil {
+			// 再试 DETACHED_PROCESS 方式：不继承控制台，避免在无交互桌面的窗口站里创建控制台失败（exit 5）。
+			out, runErr = runTailFfmpegDetached(ffmpegBin, args, output, dir, 60*time.Second)
+		}
+		if runErr != nil && isWindowsExitStatusAccess(runErr) && ctx.Err() == nil {
+			// 部分 Windows 进程环境（隐藏窗口/服务起进程）直接 CreateProcess 子进程时 ffmpeg 会无输出退出 5。
+			// 改经 cmd.exe 拼接同一命令再试一次，绕过子进程创建环境的问题。
+			out, runErr = runTailFfmpegViaCmd(ffmpegBin, args, output, dir, 60*time.Second)
+		}
+		if runErr == nil {
+			if _, statErr := os.Stat(output); statErr == nil {
+				lastDetail = ""
+				break
+			}
+		}
 		detail := strings.TrimSpace(string(out))
+		if detail == "" && runErr != nil {
+			detail = runErr.Error()
+		}
+		if detail == "" {
+			detail = "ffmpeg 未产出尾帧文件"
+		}
+		verOut, verErr := exec.Command(ffmpegBin, "-version").CombinedOutput()
+		lastDetail = fmt.Sprintf("[%s] %s (%s) ver=%v verout=%q", strings.Join(args, " "), detail, ffmpegBin, verErr, string(verOut[:min(80, len(verOut))]))
+	}
+	image, err := os.Open(output)
+	if err != nil {
+		detail := lastDetail
 		if detail == "" {
 			detail = err.Error()
 		}
 		return "", fmt.Errorf("抽取尾帧失败：%s", clipText(detail, 400))
-	}
-	image, err := os.Open(output)
-	if err != nil {
-		return "", err
 	}
 	defer image.Close()
 	info, err := image.Stat()
