@@ -197,7 +197,7 @@ bun run dev
 
 打开 <http://localhost:3000>。首次使用时注册管理员账号，并在设置中配置模型渠道。前端默认将 `/api` 代理到 `http://127.0.0.1:8080`；如需修改代理目标，可设置 `VITE_API_PROXY_TARGET`。
 
-Windows PowerShell 用户推荐直接运行一键脚本（自动加载 `.env`、安装前端与 Agent 运行时依赖、放行 `127.0.0.1,localhost` 本机网关并设置 `CANVAS_PI_RUNTIME_DIR`）：
+Windows PowerShell 用户推荐直接运行一键脚本（自动加载 `.env`、安装前端与 Agent 运行时依赖、放行 `127.0.0.1,localhost` 本机网关、自动编译并连接本地在线更新器以启用「系统设置 → 系统更新」）：
 
 ```powershell
 # 双击或命令行执行均可（也可运行 .\scripts\start-canvas.ps1 自动打开浏览器）

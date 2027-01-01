@@ -139,6 +139,75 @@ if (-not $env:CANVAS_PUBLIC_BASE_URL) { $env:CANVAS_PUBLIC_BASE_URL = "http://12
 $publicBaseUrl = $env:CANVAS_PUBLIC_BASE_URL
 $allowAllPrivate = $env:CANVAS_ALLOW_PRIVATE_UPSTREAMS
 
+# 6. 自动编译并启动本地在线更新器（让系统更新页面支持本地便携在线更新，而不是 Host Updater unsupported）
+$updaterEnabled = $false
+$updaterToken = ""
+$updaterSocket = ""
+try {
+    $updaterWorkDir = Join-Path $repoRoot ".local\updater"
+    New-Item -ItemType Directory -Force -Path $updaterWorkDir | Out-Null
+    $tokenFile = Join-Path $updaterWorkDir "token"
+    if (-not (Test-Path -LiteralPath $tokenFile)) {
+        $bytes = New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        $tokenHex = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+        [System.IO.File]::WriteAllText($tokenFile, $tokenHex)
+    }
+    $updaterToken = ([System.IO.File]::ReadAllText($tokenFile)).Trim()
+    $updaterSocket = Join-Path $updaterWorkDir "updater.sock"
+    if ($updaterSocket.Length -gt 95) {
+        $updaterSocket = Join-Path $env:TEMP ("yc-updater-" + [Math]::Abs($repoRoot.GetHashCode()).ToString() + ".sock")
+    }
+    $updaterExe = Join-Path $updaterWorkDir "local-updater.exe"
+    $updaterSources = @(
+        (Join-Path $backendDir "cmd\local-updater\main.go"),
+        (Join-Path $backendDir "internal\localupdater\manager.go"),
+        (Join-Path $backendDir "internal\localupdater\helpers.go")
+    )
+    $needBuild = -not (Test-Path -LiteralPath $updaterExe)
+    if (-not $needBuild) {
+        $binTime = (Get-Item -LiteralPath $updaterExe).LastWriteTimeUtc
+        foreach ($src in $updaterSources) {
+            if ((Test-Path -LiteralPath $src) -and (Get-Item -LiteralPath $src).LastWriteTimeUtc -gt $binTime) { $needBuild = $true }
+        }
+    }
+    if ($needBuild) {
+        Write-Host "正在编译本地更新器 local-updater.exe..." -ForegroundColor Yellow
+        Push-Location $backendDir
+        try {
+            & go build -o $updaterExe ./cmd/local-updater
+            if ($LASTEXITCODE -ne 0) { throw "local-updater 编译失败" }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    $runningUpdater = Get-CimInstance Win32_Process -Filter "Name='local-updater.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -ieq $updaterExe } | Select-Object -First 1
+    if (-not $runningUpdater) {
+        if (Test-Path -LiteralPath $updaterSocket) { Remove-Item -LiteralPath $updaterSocket -Force -ErrorAction SilentlyContinue }
+        $env:CANVAS_LOCAL_UPDATER_ROOT = $updaterWorkDir
+        $env:CANVAS_LOCAL_UPDATER_REPO_DIR = $repoRoot
+        $env:CANVAS_LOCAL_UPDATER_LAUNCHER = Join-Path $repoRoot "scripts\local-updater-service.ps1"
+        $env:CANVAS_UPDATER_TOKEN = $updaterToken
+        $env:CANVAS_UPDATER_SOCKET = $updaterSocket
+        $upOut = Join-Path $updaterWorkDir "updater.log"
+        $upErr = Join-Path $updaterWorkDir "updater.err.log"
+        Start-Process -FilePath $updaterExe -WorkingDirectory $updaterWorkDir -WindowStyle Hidden -RedirectStandardOutput $upOut -RedirectStandardError $upErr | Out-Null
+        $upDeadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $upDeadline) {
+            if (Test-Path -LiteralPath $updaterSocket) { break }
+            Start-Sleep -Milliseconds 400
+        }
+    }
+    if (Test-Path -LiteralPath $updaterSocket) {
+        $updaterEnabled = $true
+        Write-Host "本地在线更新器已连接：$updaterSocket" -ForegroundColor Green
+    }
+} catch {
+    Write-Host "本地在线更新器启动失败：$_（将继续启动画布，但系统更新页不可用）" -ForegroundColor Yellow
+}
+
 foreach ($port in @(3000, 8080)) {
     try {
         $inUse = $null -ne (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Stop | Select-Object -First 1)
@@ -167,12 +236,18 @@ $piDirLiteral = ConvertTo-PowerShellLiteral $piDir
 $privateHostsLiteral = ConvertTo-PowerShellLiteral $privateHostsJoined
 $publicBaseUrlLiteral = ConvertTo-PowerShellLiteral $publicBaseUrl
 $allowAllLiteral = ConvertTo-PowerShellLiteral $allowAllPrivate
+$updaterTokenLiteral = ConvertTo-PowerShellLiteral $updaterToken
+$updaterSocketLiteral = ConvertTo-PowerShellLiteral $updaterSocket
 
 $backendCommand = @"
 `$ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $backendDirLiteral
 `$env:CANVAS_BACKEND_ADDR = '127.0.0.1:8080'
 `$env:CANVAS_BACKEND_DATA_DIR = $dataDirLiteral
+if ($updaterEnabled) {
+    `$env:CANVAS_UPDATER_TOKEN = $updaterTokenLiteral
+    `$env:CANVAS_UPDATER_SOCKET = $updaterSocketLiteral
+}
 `$env:CANVAS_PI_RUNTIME_DIR = $piDirLiteral
 `$env:CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS = $privateHostsLiteral
 `$env:CANVAS_PUBLIC_BASE_URL = $publicBaseUrlLiteral

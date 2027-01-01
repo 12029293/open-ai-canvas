@@ -39,12 +39,14 @@ func run(ctx context.Context) error {
 		return errors.New("CANVAS_UPDATER_TOKEN 至少需要 32 个字符")
 	}
 	manager, err := localupdater.NewManager(localupdater.Config{
-		RootDir:     rootDir,
-		RepoDir:     repoDir,
-		StateDir:    stateDir,
-		Repository:  env("CANVAS_UPDATER_REPOSITORY", "ddcat-ai/open-ai-canvas"),
-		GitHubToken: strings.TrimSpace(os.Getenv("CANVAS_UPDATER_GITHUB_TOKEN")),
-		HealthURL:   env("CANVAS_LOCAL_UPDATER_HEALTH_URL", "http://127.0.0.1:8080/api/health/ready"),
+		RootDir:        rootDir,
+		RepoDir:        repoDir,
+		StateDir:       stateDir,
+		Repository:     env("CANVAS_UPDATER_REPOSITORY", "ddcat-ai/open-ai-canvas"),
+		GitHubToken:    strings.TrimSpace(os.Getenv("CANVAS_UPDATER_GITHUB_TOKEN")),
+		HealthURL:      env("CANVAS_LOCAL_UPDATER_HEALTH_URL", "http://127.0.0.1:8080/api/health/ready"),
+		LauncherScript: strings.TrimSpace(os.Getenv("CANVAS_LOCAL_UPDATER_LAUNCHER")),
+		StopScript:     strings.TrimSpace(os.Getenv("CANVAS_LOCAL_UPDATER_STOP_SCRIPT")),
 	})
 	if err != nil {
 		return err
