@@ -1267,6 +1267,9 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 	replaced := false
 	for _, existing := range nodes {
 		if stringValue(existing["id"]) == a.NodeID {
+			if prevMeta, ok := existing["metadata"].(map[string]any); ok && prevMeta["manualSize"] == true {
+				meta["manualSize"] = true
+			}
 			existing["metadata"] = meta
 			if task == nil {
 				existing["title"] = a.Title

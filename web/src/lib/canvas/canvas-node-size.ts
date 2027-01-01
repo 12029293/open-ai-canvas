@@ -5,12 +5,11 @@ export const MEDIA_NODE_MIN_SIZE = { width: 420, height: 236 } as const;
 export const VIDEO_NODE_MAX_SIZE = { width: 720, height: 520 } as const;
 export const IMAGE_NODE_MAX_SIZE = { width: 720, height: 520 } as const;
 
-/** 图片预览以最大边界为准；最短边不能反过来撑大竖图或长图。 */
+/** 图片预览与视频一致：按比例放进上限预览框（16:9 为 720×405），小图也放大到同一预览框，避免比并排视频小一圈。 */
 export function fitImageNodeSize(width: number, height: number, maxWidth: number = IMAGE_NODE_MAX_SIZE.width, maxHeight: number = IMAGE_NODE_MAX_SIZE.height) {
     const w = Number.isFinite(width) && width > 0 ? width : NODE_DEFAULT_SIZE[CanvasNodeType.Image].width;
     const h = Number.isFinite(height) && height > 0 ? height : NODE_DEFAULT_SIZE[CanvasNodeType.Image].height;
-    const limit = Math.min(maxWidth / w, maxHeight / h);
-    const scale = Math.min(limit, Math.max(Math.min(1, limit), 320 / Math.max(w, h)));
+    const scale = Math.min(maxWidth / w, maxHeight / h);
     return { width: w * scale, height: h * scale };
 }
 
@@ -81,6 +80,13 @@ export function imageNodeSizeFromRatio(size: string, baseWidth = 720, baseHeight
 /** 视频节点比例与真实画面相差超过该比例时才重新适配；差得少的节点保持当前尺寸，避免重载时抖动。 */
 const VIDEO_RATIO_TOLERANCE = 0.02;
 
+/** 节点当前比例已与素材一致（或已保护尺寸）时保持原宽高与位置，避免回填时按像素上限放大。 */
+export function hasMatchingNodeAspectRatio(node: Pick<CanvasNodeData, "width" | "height">, sourceWidth?: number, sourceHeight?: number) {
+    if (!sourceWidth || !sourceHeight || sourceWidth <= 0 || sourceHeight <= 0 || node.width <= 0 || node.height <= 0) return false;
+    const sourceRatio = sourceWidth / sourceHeight;
+    return Math.abs(node.width / node.height - sourceRatio) / sourceRatio <= VIDEO_RATIO_TOLERANCE;
+}
+
 /**
  * 让视频节点跟随真实画面比例。
  *
@@ -123,6 +129,8 @@ export function ensureMediaNodeMinimumSize(node: CanvasNodeData) {
     }
     // 已有内容的视频按记录过的真实画面（或首帧）比例校正，未激活播放的节点重载后也不会继续横着显示竖屏视频。
     const metadata = node.metadata;
+    // 手动尺寸、自由拉伸及锁定布局的紧凑卡片（如看板 400x225）同样不能被目标比例或最小尺寸放大。
+    if (metadata?.manualSize || metadata?.freeResize || metadata?.locked) return title === node.title ? node : { ...node, title };
     const source = metadata?.naturalWidth && metadata.naturalHeight
         ? { width: metadata.naturalWidth, height: metadata.naturalHeight }
         : { width: metadata?.videoPreview?.width, height: metadata?.videoPreview?.height };

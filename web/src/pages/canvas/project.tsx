@@ -9,6 +9,9 @@ import { useCanvasImageLayerGroups } from "./use-canvas-image-layer-groups";
 import { useCanvasImageLayerMaterials } from "./use-canvas-image-layer-materials";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import { createCanvasStateWriter } from "@/lib/canvas/canvas-editor-state";
+import { ensureCanvasFrameStackClearance } from "@/lib/canvas/canvas-batch-stack";
+import { collectCanvasBatchDownloadItems } from "@/lib/canvas/canvas-batch-download";
+import { CanvasBatchDownloadModal } from "@/components/canvas/canvas-batch-download-modal";
 import { canCancelGenerationTask } from "@/lib/generation-task-display";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -315,6 +318,12 @@ function CanvasViewportPage() {
         if (nextNodes !== nodesRef.current) setNodes(nextNodes);
         if (nextConnections !== connectionsRef.current) setConnections(nextConnections);
     }, [projectLoaded, nodes, connections, setNodes, setConnections]);
+    useLayoutEffect(() => {
+        if (!projectLoaded) return;
+        // 多图批次扇形背卡超出卡片本体，自动推开被压住的下方子项并撑大背板留白（幂等）。
+        const nextNodes = ensureCanvasFrameStackClearance(nodesRef.current);
+        if (nextNodes !== nodesRef.current) setNodes(nextNodes);
+    }, [projectLoaded, nodes, setNodes]);
     const workspaceMode: CanvasWorkspaceMode = "professional";
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -1361,9 +1370,15 @@ function CanvasViewportPage() {
     }, []);
 
     const {
+        batchDownloadModalOpen,
+        batchDownloadState,
+        cancelBatchDownload,
+        closeBatchDownloadModal,
+        retryFailedBatchDownload,
         collapsingBatchIds,
         downloadNodeImage,
-        downloadNodesMedia,
+        downloadNodesMediaByIds,
+        downloadCanvasBatchItems,
         handleConfigNodeChange,
         handleFolderStyleChange,
         handleFolderThemeChange,
@@ -1391,6 +1406,16 @@ function CanvasViewportPage() {
         setToolbarNodeId,
         setHoveredNodeId,
     });
+    const handleDownloadFrameMedia = useCallback((frameId: string) => void downloadNodesMediaByIds([frameId]), [downloadNodesMediaByIds]);
+    const contextMenuDownloadTargetIds = useMemo(() => {
+        if (!contextMenu || contextMenu.type !== "node") return Array.from(selectedNodeIds);
+        // 右键点在尚未选中的节点上时，只针对该节点（含背板展开/叠层展开），不沿用旧选区。
+        return selectedNodeIds.has(contextMenu.nodeId) ? Array.from(selectedNodeIds) : [contextMenu.nodeId];
+    }, [contextMenu, selectedNodeIds]);
+    const contextMenuDownloadItems = useMemo(
+        () => (contextMenu ? collectCanvasBatchDownloadItems(nodes, contextMenuDownloadTargetIds).items : []),
+        [contextMenu, contextMenuDownloadTargetIds, nodes],
+    );
 
     const handleRemoveNodeReference = useCallback(
         (targetNodeId: string, reference: CanvasResourceReference) => {
@@ -3336,6 +3361,7 @@ function CanvasViewportPage() {
                                                             onConnectStart={handleConnectStart}
                                                             onNodeResize={handleNodeResize}
                                                             onToggleFrame={handleFrameToggle}
+                                                            onDownloadFrameMedia={handleDownloadFrameMedia}
                                                             onFolderStyleChange={handleFolderStyleChange}
                                                             onFolderThemeChange={handleFolderThemeChange}
                                                             onNodeTitleChange={handleNodeTitleChange}
@@ -3750,10 +3776,17 @@ function CanvasViewportPage() {
                                 onCopySelection={copySelectedNodes}
                                 onDeleteSelection={() => deleteNodes(selectedNodeIds)}
                                 onSendToAgent={() => sendSelectionToAgent(contextMenu?.type === "node" && selectedNodeIds.size <= 1 ? contextMenu.nodeId : undefined)}
-                                downloadableSelectionCount={contextMenu && selectedNodeIds.size > 1 ? nodes.filter((node) => selectedNodeIds.has(node.id) && canDownloadCanvasNodeMedia(node)).length : 0}
-                                onDownloadSelection={() => void downloadNodesMedia(nodesRef.current.filter((node) => selectedNodeIds.has(node.id)))}
+                                downloadItems={contextMenuDownloadItems}
+                                onDownloadItems={(items) => void downloadCanvasBatchItems(items)}
                                 onAdoptToDrama={drama.active ? drama.openAdopt : undefined}
                                 onCreateDramaFromStoryboard={shortDramaEnabled ? createDramaFromStoryboard : undefined}
+                            />
+
+                            <CanvasBatchDownloadModal
+                                state={batchDownloadModalOpen ? batchDownloadState : null}
+                                onCancel={cancelBatchDownload}
+                                onClose={closeBatchDownloadModal}
+                                onRetryFailed={retryFailedBatchDownload}
                             />
 
                             <CanvasUploadModal open={uploadModalOpen} onClose={closeUploadModal} onUpload={handleUploadFiles} />

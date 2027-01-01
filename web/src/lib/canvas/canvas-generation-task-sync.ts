@@ -3,7 +3,7 @@ import { commitCanvasGenerationResult } from "@/lib/canvas/canvas-generation-res
 import { batchOutputResultPending } from "@/lib/canvas/canvas-batch-references";
 import { findCanvasNodeAsset } from "@/lib/canvas/canvas-node-asset";
 import { findAvailableGenerationGroupPosition, imageGenerationChildPosition } from "@/lib/canvas/canvas-generation-layout";
-import { fitImageNodeSize, fitNodeSize, imageNodeSizeFromRatio, preserveImageNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
+import { fitImageNodeSize, fitNodeSize, hasMatchingNodeAspectRatio, imageNodeSizeFromRatio, preserveImageNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
 import { compositeEmotionImage } from "@/lib/canvas/canvas-emotion";
 import { storeGeneratedAudio } from "@/services/api/audio";
 import { storeGeneratedVideo } from "@/services/api/video";
@@ -233,13 +233,14 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
         const requestedImageSize = directEdit ? null : imageNodeSizeFromRatio(node.metadata?.size || "auto");
         // 未报告文件像素时只用请求比例安排预览；不能把预览宽高冒充原图像素。
         const displaySize = uploaded.width > 0 && uploaded.height > 0 ? fitImageNodeSize(uploaded.width, uploaded.height) : requestedImageSize || fitImageNodeSize(node.width || imageConfig.width, node.height || imageConfig.height);
-        const imageSize = preserveImageNodeSize(node, displaySize);
+        const keepCurrentSize = hasMatchingNodeAspectRatio(node, uploaded.width, uploaded.height);
+        const imageSize = keepCurrentSize ? { width: node.width, height: node.height } : preserveImageNodeSize(node, displaySize);
         return {
             ...node,
             type: CanvasNodeType.Image,
             width: imageSize.width,
             height: imageSize.height,
-            position: directEdit ? node.position : { x: node.position.x + node.width / 2 - imageSize.width / 2, y: node.position.y + node.height / 2 - imageSize.height / 2 },
+            position: directEdit || keepCurrentSize ? node.position : { x: node.position.x + node.width / 2 - imageSize.width / 2, y: node.position.y + node.height / 2 - imageSize.height / 2 },
             metadata: applyGeneratedMediaResultMetadata(
                 node,
                 imageMetadata(uploaded),
@@ -266,7 +267,8 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
             completion.taskStage = `${formatVideoResolutionLabel(node.metadata.vquality)} 成片已完成`;
         }
         const videoSize = fitNodeSize(video.width || node.width || VIDEO_NODE_MAX_SIZE.width, video.height || node.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
-        const geometry = node.metadata?.locked
+        const keepVideoSize = node.metadata?.locked || node.metadata?.manualSize || node.metadata?.freeResize || hasMatchingNodeAspectRatio(node, video.width, video.height);
+        const geometry = keepVideoSize
             ? {}
             : {
                   width: videoSize.width,

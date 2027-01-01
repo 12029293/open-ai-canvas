@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -248,6 +249,15 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 		a.Duration = args.Duration
 		if item.Duration > 0 {
 			a.Duration = item.Duration
+		}
+		// 调用方未显式指定时长时，沿用占位视频节点自身的 seconds（如看板按分镜写入的时长），
+		// 而不是退回模型目录默认 6 秒。
+		if a.Duration == 0 {
+			if meta, ok := node["metadata"].(map[string]any); ok {
+				if seconds, err := strconv.Atoi(strings.TrimSpace(stringValue(meta["seconds"]))); err == nil && seconds >= 1 && seconds <= 60 {
+					a.Duration = seconds
+				}
+			}
 		}
 		a.VideoGenerateAudio = args.VideoGenerateAudio
 		a.VideoWatermark = args.VideoWatermark

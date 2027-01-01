@@ -155,6 +155,17 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 				}
 			}
 			node := creationAddedNode(CreationCanvasOp{Type: op.Type, ID: op.ID, NodeType: op.NodeType, Title: title, X: x, Y: y, Metadata: capability.Metadata(content)})
+			if len(op.Patch) > 0 {
+				if !capability.CanUpdate {
+					return nil, BadAuthRequest(capability.Label+" 节点不支持更新")
+				}
+				if err := capability.ApplyPatch(node, op.Patch); err != nil {
+					return nil, BadAuthRequest(err.Error())
+				}
+				if err := validateCloudAgentVideoFramePatch(node, nodes, edges, op.Patch); err != nil {
+					return nil, err
+				}
+			}
 			nodes = append(nodes, node)
 			nodeTitle := cloudAgentApprovalNodeTitle(node, capability.Label)
 			items = append(items, cloudAgentApprovalPreviewItem{

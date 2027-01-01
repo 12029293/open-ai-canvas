@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -454,6 +455,12 @@ func cloudAgentProjectNodeFields(node, meta map[string]any, descriptor capabilit
 		var ok bool
 		if key == "prompt" && descriptor.GenerationMode != "" {
 			value, ok = cloudAgentMediaPrompt(meta)
+		} else if key == "durationSeconds" && descriptor.GenerationMode == "video" {
+			if raw, exists := meta["seconds"]; exists && raw != nil && stringValue(raw) != "" {
+				if number, err := strconv.ParseFloat(stringValue(raw), 64); err == nil {
+					value, ok = number, true
+				}
+			}
 		} else {
 			value, ok = node[key]
 			if !ok {

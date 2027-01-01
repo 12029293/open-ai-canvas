@@ -143,6 +143,8 @@ func generatedMediaDescriptor(nodeType, version, label string, width, height flo
 			fields[frame.key] = PatchField{Path: "metadata." + frame.key, Kind: patchKindString, Label: frame.label, Order: 40 + i, MaxRunes: 80, Description: "已连接图片ID；空字符串取消"}
 			readFields = append(readFields, frame.key)
 		}
+		fields["durationSeconds"] = PatchField{Path: "metadata.generationSpec.options.durationSeconds", Kind: patchKindNumber, Label: "视频时长", Order: 42, Description: "视频时长(秒,1-60且须模型支持)；设时长必填此字段，勿只写标题"}
+		readFields = append(readFields, "durationSeconds")
 	}
 	return Descriptor{
 		Type: nodeType, Version: version, Label: label, DefaultWidth: width, DefaultHeight: height,

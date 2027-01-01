@@ -12,6 +12,7 @@ import {
     CloudUpload,
     Copy,
     Download,
+    Film,
     FolderOpen,
     FolderPlus,
     History,
@@ -19,6 +20,7 @@ import {
     Layers3,
     LayoutTemplate,
     Link2,
+    ListChecks,
     Maximize2,
     PanelTop,
     Pencil,
@@ -37,6 +39,7 @@ import { aceternityMotion } from "@/lib/aceternity-motion";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
+import type { CanvasBatchDownloadItem } from "@/lib/canvas/canvas-batch-download";
 import { isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
 import { currentMediaVersion, hasMediaVersionHistory, listMediaVersions } from "@/lib/canvas/canvas-media-versions";
 import { formatRelativeTime } from "@/lib/relative-time";
@@ -91,9 +94,9 @@ type CanvasNodeContextMenuProps = {
     onCopySelection?: () => void;
     onDeleteSelection?: () => void;
     onSendToAgent?: () => void;
-    /** 选区中可下载的图片、视频、音频节点数。 */
-    downloadableSelectionCount?: number;
-    onDownloadSelection?: () => void;
+    /** 右键目标范围内已展开背板与多图叠层、可直接打包下载的媒体文件。 */
+    downloadItems?: CanvasBatchDownloadItem[];
+    onDownloadItems?: (items: CanvasBatchDownloadItem[]) => void;
     /** 关联短剧的精修画布：把图片或视频采用到短剧。 */
     onAdoptToDrama?: () => void;
     /** 分镜脚本节点：交给短剧自动制作。 */
@@ -141,8 +144,8 @@ export function CanvasNodeContextMenu({
     onCopySelection,
     onDeleteSelection,
     onSendToAgent,
-    downloadableSelectionCount = 0,
-    onDownloadSelection,
+    downloadItems = [],
+    onDownloadItems,
     onAdoptToDrama,
     onCreateDramaFromStoryboard,
 }: CanvasNodeContextMenuProps) {
@@ -150,6 +153,8 @@ export function CanvasNodeContextMenu({
     const [addOpen, setAddOpen] = useState(false);
     const [categoryOpen, setCategoryOpen] = useState(false);
     const [frameColorOpen, setFrameColorOpen] = useState(false);
+    const [downloadPickerOpen, setDownloadPickerOpen] = useState(false);
+    const [selectedDownloadKeys, setSelectedDownloadKeys] = useState<Set<string>>(() => new Set());
 
     useEffect(() => {
         const close = (event: PointerEvent) => {
@@ -159,7 +164,8 @@ export function CanvasNodeContextMenu({
         };
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
-            if (categoryOpen || frameColorOpen) {
+            if (downloadPickerOpen) setDownloadPickerOpen(false);
+            else if (categoryOpen || frameColorOpen) {
                 setCategoryOpen(false);
                 setFrameColorOpen(false);
             } else onClose();
@@ -170,12 +176,13 @@ export function CanvasNodeContextMenu({
             window.removeEventListener("pointerdown", close);
             window.removeEventListener("keydown", closeOnEscape);
         };
-    }, [categoryOpen, frameColorOpen, onClose]);
+    }, [categoryOpen, downloadPickerOpen, frameColorOpen, onClose]);
 
     useEffect(() => {
         setAddOpen(menu.type === "canvas" && Boolean(menu.createOpen));
         setCategoryOpen(false);
         setFrameColorOpen(false);
+        setDownloadPickerOpen(false);
     }, [menu]);
 
     const runAction = (action: () => void) => {
@@ -207,16 +214,29 @@ export function CanvasNodeContextMenu({
         <MenuButton icon={<History />} label="版本历史" badge={versionCount > 1 ? String(versionCount) : undefined} detail={versionDetail} disabled={!canOpenVersions} onClick={() => runAction(onOpenVersions)} />
     ) : null;
     const position = getContextMenuPosition(menu);
-    const skippedDownloadCount = Math.max(0, selectedCount - downloadableSelectionCount);
-    const downloadSelectionButton = hasMultiSelection ? (
-        <MenuButton
-            icon={<Download />}
-            label={downloadableSelectionCount ? `下载 ${downloadableSelectionCount} 个资源` : "下载资源"}
-            detail={!downloadableSelectionCount ? "选区内没有图片、视频或音频" : skippedDownloadCount ? `逐个下载，跳过 ${skippedDownloadCount} 个非媒体节点` : "逐个下载为独立文件"}
-            disabled={!onDownloadSelection || !downloadableSelectionCount}
-            onClick={() => onDownloadSelection && runAction(onDownloadSelection)}
-        />
-    ) : null;
+    const openDownloadPicker = () => {
+        setSelectedDownloadKeys(new Set(downloadItems.map((item) => item.key)));
+        setDownloadPickerOpen(true);
+    };
+    const downloadMenuButtons = (
+        <>
+            <MenuButton
+                icon={<Download />}
+                label={downloadItems.length ? `打包下载全部（${downloadItems.length} 个文件）` : "打包下载"}
+                detail={downloadItems.length ? "ZIP 一次保存，含多图叠层" : "所选区域内没有已生成的媒体"}
+                disabled={!onDownloadItems || !downloadItems.length}
+                onClick={() => onDownloadItems && runAction(() => onDownloadItems(downloadItems))}
+            />
+            <MenuButton
+                icon={<ListChecks />}
+                label="选择下载内容"
+                detail="按图片 / 视频筛选或逐项勾选"
+                chevron
+                disabled={!onDownloadItems || !downloadItems.length}
+                onClick={openDownloadPicker}
+            />
+        </>
+    );
 
     return createPortal(
         <>
@@ -226,7 +246,7 @@ export function CanvasNodeContextMenu({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
-                className="canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[224px] origin-top-left flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
+                className={`canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex ${downloadPickerOpen ? "w-[292px]" : "w-[224px]"} origin-top-left flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150`}
                 style={
                     {
                         left: position.left,
@@ -242,7 +262,15 @@ export function CanvasNodeContextMenu({
                 onPointerDown={(event) => event.stopPropagation()}
             >
                 <div className="thin-scrollbar flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain [&>*]:shrink-0">
-                    {menu.type === "node" && isFrame && frameColorOpen ? (
+                    {downloadPickerOpen ? (
+                        <DownloadPickerPanel
+                            items={downloadItems}
+                            selectedKeys={selectedDownloadKeys}
+                            onChangeSelected={setSelectedDownloadKeys}
+                            onBack={() => setDownloadPickerOpen(false)}
+                            onConfirm={(selected) => runAction(() => onDownloadItems?.(selected))}
+                        />
+                    ) : menu.type === "node" && isFrame && frameColorOpen ? (
                         <>
                             <MenuHeader title="设置背板颜色" description={node?.title} onBack={() => setFrameColorOpen(false)} />
                             <MenuSection label="颜色" />
@@ -276,7 +304,7 @@ export function CanvasNodeContextMenu({
                             {hasMultiSelection ? (
                                 <>
                                     <MenuButton icon={<LayoutTemplate className="size-4" />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
-                                    {downloadSelectionButton}
+                                    {downloadMenuButtons}
                                     <MenuDivider />
                                 </>
                             ) : null}
@@ -295,7 +323,7 @@ export function CanvasNodeContextMenu({
                             <MenuButton icon={<LayoutTemplate />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                             <MenuDivider />
                             <MenuButton icon={<Copy />} label={`复制 ${selectedCount} 个节点`} shortcut="⌘C" disabled={!onCopySelection} onClick={() => onCopySelection && runAction(onCopySelection)} />
-                            {downloadSelectionButton}
+                            {downloadMenuButtons}
                             <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
                             <MenuButton icon={<Trash2 />} label={`删除 ${selectedCount} 个节点`} danger disabled={!onDeleteSelection} onClick={() => onDeleteSelection && runAction(onDeleteSelection)} />
                         </>
@@ -323,6 +351,8 @@ export function CanvasNodeContextMenu({
                                     <MenuButton icon={<Tags />} label="设置资产分类" chevron onClick={() => setCategoryOpen(true)} />
                                     {isImage ? <MenuButton icon={<CloudUpload />} label="上传到方舟素材库" onClick={() => runAction(onUploadToArkPrivateAsset)} /> : null}
                                     <MenuDivider />
+                                    {downloadMenuButtons}
+                                    <MenuDivider />
                                     <MenuSection label="节点" />
                                     <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
                                     <MenuButton icon={<Copy />} label="复制节点" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
@@ -344,6 +374,8 @@ export function CanvasNodeContextMenu({
                                                 onClick={() => runAction(onToggleFrame)}
                                             />
                                             {!isFolder ? <MenuButton icon={<PanelTop />} label="设置背板颜色" chevron onClick={() => setFrameColorOpen(true)} /> : null}
+                                            <MenuDivider />
+                                            {downloadMenuButtons}
                                         </>
                                     ) : (
                                         <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
@@ -586,6 +618,157 @@ function MenuButton({
 function MenuDivider() {
     const theme = canvasThemes[useActiveTheme()];
     return <div role="separator" className="mx-2 my-1 h-px" style={{ background: theme.toolbar.border, opacity: 0.7 }} />;
+}
+
+function downloadItemFolder(item: CanvasBatchDownloadItem) {
+    const slash = item.relativePath.lastIndexOf("/");
+    return slash > 0 ? item.relativePath.slice(0, slash) : undefined;
+}
+
+function downloadItemExtLabel(item: CanvasBatchDownloadItem) {
+    const dot = item.fileName.lastIndexOf(".");
+    return dot >= 0 ? item.fileName.slice(dot + 1).toUpperCase() : "";
+}
+
+function DownloadPickerPanel({
+    items,
+    selectedKeys,
+    onChangeSelected,
+    onBack,
+    onConfirm,
+}: {
+    items: CanvasBatchDownloadItem[];
+    selectedKeys: Set<string>;
+    onChangeSelected: (keys: Set<string>) => void;
+    onBack: () => void;
+    onConfirm: (items: CanvasBatchDownloadItem[]) => void;
+}) {
+    const theme = canvasThemes[useActiveTheme()];
+    const imageItems = items.filter((item) => item.node.type === CanvasNodeType.Image);
+    const videoItems = items.filter((item) => item.node.type === CanvasNodeType.Video);
+
+    const groups: Array<{ folder?: string; entries: CanvasBatchDownloadItem[] }> = [];
+    for (const item of items) {
+        const folder = downloadItemFolder(item);
+        const last = groups[groups.length - 1];
+        if (last && last.folder === folder) last.entries.push(item);
+        else groups.push({ folder, entries: [item] });
+    }
+
+    const selectKind = (kind: "all" | "image" | "video" | "none") => {
+        if (kind === "all") onChangeSelected(new Set(items.map((item) => item.key)));
+        else if (kind === "none") onChangeSelected(new Set());
+        else {
+            const list = kind === "image" ? imageItems : videoItems;
+            onChangeSelected(new Set(list.map((item) => item.key)));
+        }
+    };
+
+    const toggleItem = (key: string) => {
+        const next = new Set(selectedKeys);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        onChangeSelected(next);
+    };
+
+    const selectedItems = items.filter((item) => selectedKeys.has(item.key));
+    const matchesExact = (list: CanvasBatchDownloadItem[]) => list.length === selectedKeys.size && list.every((item) => selectedKeys.has(item.key));
+    const activeQuickKind = matchesExact(items) ? "all" : imageItems.length && matchesExact(imageItems) ? "image" : videoItems.length && matchesExact(videoItems) ? "video" : !selectedKeys.size ? "none" : undefined;
+    const quickButtons: Array<{ kind: "all" | "image" | "video" | "none"; label: string; count?: number; disabled?: boolean }> = [
+        { kind: "all", label: "全选", count: items.length },
+        { kind: "image", label: "仅图片", count: imageItems.length, disabled: !imageItems.length },
+        { kind: "video", label: "仅视频", count: videoItems.length, disabled: !videoItems.length },
+        { kind: "none", label: "清空" },
+    ];
+
+    return (
+        <>
+            <MenuHeader
+                title="选择下载内容"
+                description={`共 ${imageItems.length} 张图片 · ${videoItems.length} 个视频`}
+                onBack={onBack}
+            />
+            <div className="grid grid-cols-4 gap-1 px-1 pb-1">
+                {quickButtons.map((btn) => (
+                    <button
+                        key={btn.kind}
+                        type="button"
+                        disabled={btn.disabled}
+                        onClick={() => selectKind(btn.kind)}
+                        className="h-7 rounded-[var(--r-md)] border text-center font-medium transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-35"
+                        style={{
+                            borderColor: activeQuickKind === btn.kind ? theme.accent.primary : theme.toolbar.border,
+                            color: activeQuickKind === btn.kind ? theme.accent.primary : theme.node.text,
+                            fontSize: "var(--fs-label)",
+                            background: activeQuickKind === btn.kind ? theme.accent.primarySoft : "transparent",
+                        }}
+                    >
+                        {btn.label}
+                        {typeof btn.count === "number" ? ` ${btn.count}` : ""}
+                    </button>
+                ))}
+            </div>
+            <div className="thin-scrollbar max-h-[260px] overflow-y-auto rounded-[var(--r-md)] py-0.5">
+                {groups.map((group, groupIndex) => (
+                    <div key={group.folder || `ungrouped-${groupIndex}`}>
+                        {group.folder ? (
+                            <div className="truncate px-2.5 pb-0.5 pt-1.5 font-medium" style={{ color: theme.node.muted, fontSize: "var(--fs-label)" }}>
+                                {group.folder}
+                            </div>
+                        ) : null}
+                        {group.entries.map((item) => {
+                            const checked = selectedKeys.has(item.key);
+                            const isVid = item.node.type === CanvasNodeType.Video;
+                            const label = item.fileName.replace(/\.[^.]+$/, "");
+                            return (
+                                <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() => toggleItem(item.key)}
+                                    className="flex w-full items-center gap-2 rounded-[var(--r-md)] px-2 py-1.5 text-left outline-none hover:bg-[var(--menu-hover)]"
+                                    style={{ color: theme.node.text }}
+                                >
+                                    <span
+                                        className="grid size-4 shrink-0 place-items-center rounded-[4px] border"
+                                        style={{
+                                            borderColor: checked ? theme.accent.primary : theme.node.muted,
+                                            background: checked ? theme.accent.primary : "transparent",
+                                            color: theme.accent.onPrimary,
+                                        }}
+                                    >
+                                        {checked ? <Check className="size-3" strokeWidth={3} /> : null}
+                                    </span>
+                                    <span className="shrink-0 opacity-65">
+                                        {isVid ? <Film className="size-3.5" /> : <ImageIcon className="size-3.5" />}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate" style={{ fontSize: "var(--fs-ui)" }} title={item.relativePath}>
+                                        {label}
+                                    </span>
+                                    <span className="shrink-0" style={{ color: theme.node.faint, fontSize: "var(--fs-label)" }}>
+                                        {downloadItemExtLabel(item)}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                ))}
+            </div>
+            <button
+                type="button"
+                disabled={!selectedItems.length}
+                onClick={() => onConfirm(selectedItems)}
+                className="mt-1.5 flex h-9 w-full items-center justify-center gap-1.5 rounded-[var(--r-md)] font-semibold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                style={{
+                    background: theme.accent.primary,
+                    color: theme.accent.onPrimary,
+                    fontSize: "var(--fs-ui)",
+                }}
+            >
+                <Download className="size-3.5" />
+                打包下载已选（{selectedItems.length} 个文件）
+            </button>
+        </>
+    );
 }
 
 function getContextMenuPosition(menu: ContextMenuState) {

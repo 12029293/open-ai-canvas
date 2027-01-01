@@ -2021,7 +2021,7 @@
   },
   {
     "function": {
-      "description": "建空节点、编辑或连线，生成用 generate_media。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。更新按能力填 patch（坐标、视频首尾帧等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:\u003crowId\u003e\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:\u003crowId\u003e\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。",
+      "description": "建空节点、编辑或连线，生成用 generate_media。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。新建/更新均可带 patch（坐标、首尾帧、视频时长等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:\u003crowId\u003e\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:\u003crowId\u003e\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。",
       "name": "canvas_apply_ops",
       "parameters": {
         "additionalProperties": false,
@@ -2099,6 +2099,10 @@
                     "content": {
                       "maxLength": 16000,
                       "type": "string"
+                    },
+                    "durationSeconds": {
+                      "description": "视频时长(秒,1-60且须模型支持)；设时长必填此字段，勿只写标题",
+                      "type": "number"
                     },
                     "title": {
                       "maxLength": 240,

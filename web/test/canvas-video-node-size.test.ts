@@ -51,4 +51,28 @@ describe("canvas video node sizing", () => {
         const unknown = videoNode();
         expect(ensureMediaNodeMinimumSize(unknown)).toBe(unknown);
     });
+
+    test("compact manualSize video cards are not enlarged by target ratio or 420px minimum", () => {
+        const loadingCompact = videoNode(
+            { width: 400, height: 225, position: { x: 100, y: 200 } },
+            { content: undefined, storageKey: undefined, status: "loading", size: "16:9", manualSize: true },
+        );
+        expect(ensureMediaNodeMinimumSize(loadingCompact)).toBe(loadingCompact);
+
+        const readyCompact = videoNode(
+            { width: 400, height: 225, position: { x: 100, y: 200 } },
+            { naturalWidth: 1280, naturalHeight: 720, manualSize: true },
+        );
+        expect(ensureMediaNodeMinimumSize(readyCompact)).toBe(readyCompact);
+
+        const freeCompact = videoNode(
+            { width: 400, height: 225 },
+            { content: undefined, storageKey: undefined, size: "16:9", freeResize: true },
+        );
+        expect(ensureMediaNodeMinimumSize(freeCompact)).toBe(freeCompact);
+
+        // 非手动锁定的超小节点仍保持原最小尺寸保护
+        const tiny = ensureMediaNodeMinimumSize(videoNode({ width: 200, height: 112 }));
+        expect(tiny.width).toBeGreaterThanOrEqual(420);
+    });
 });

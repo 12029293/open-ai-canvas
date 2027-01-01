@@ -140,6 +140,59 @@ describe("canvas media-aware layout", () => {
     });
 });
 
+describe("canvas shot-column layout", () => {
+    const shotNode = (id: string, title: string, type: CanvasNodeType, width: number, height: number, x: number, y: number): CanvasNodeData => ({
+        ...node(id, type, width, height),
+        title,
+        position: { x, y },
+    });
+
+    test("按 S 号从上到下分行，同镜头首帧与视频横向对齐", () => {
+        const s02Frame = shotNode("s02-frame", "S02 首帧-手机特写 · 5秒", CanvasNodeType.Image, 512, 288, 400, 100);
+        const s02Video = shotNode("s02-video", "S02 日期特写 · 5秒", CanvasNodeType.Video, 1280, 720, 800, 100);
+        const s01Frame = shotNode("s01-frame", "S01 首帧-天台 · 7秒", CanvasNodeType.Image, 512, 288, 400, 900);
+        const s01Video = shotNode("s01-video", "S01 天台 · 7秒", CanvasNodeType.Video, 1280, 720, 800, 900);
+        const s03Frame = shotNode("s03-frame", "S03 首帧-夜景 · 5秒", CanvasNodeType.Image, 512, 288, 400, 1800);
+        const positions = layoutCanvasAuto([s02Frame, s02Video, s01Frame, s01Video, s03Frame], []);
+
+        expect(positions.get("s01-frame")!.y).toBeLessThan(positions.get("s02-frame")!.y);
+        expect(positions.get("s02-frame")!.y).toBeLessThan(positions.get("s03-frame")!.y);
+        expect(positions.get("s01-frame")!.y).toBe(positions.get("s01-video")!.y);
+        expect(positions.get("s02-frame")!.y).toBe(positions.get("s02-video")!.y);
+        expect(positions.get("s01-video")!.x).toBeGreaterThan(positions.get("s01-frame")!.x);
+        expectNoOverlap([s02Frame, s02Video, s01Frame, s01Video, s03Frame], positions, 24);
+    });
+
+    test("无 S 号的剧本与角色设定图落在左侧固定列顶部", () => {
+        const script = shotNode("script", "外星人科普博主 · 第一条视频 · 13镜", CanvasNodeType.Script, 920, 360, 0, 0);
+        const character = shotNode("character", "角色设定图 · 精灵女神 四视图", CanvasNodeType.Image, 720, 405, 0, 0);
+        const s01Frame = shotNode("s01-frame", "S01 首帧 · 深夜天台 · 7s", CanvasNodeType.Image, 720, 405, 0, 0);
+        const s01Video = shotNode("s01-video", "S01 天台 · 7秒", CanvasNodeType.Video, 720, 405, 0, 0);
+        const s02Frame = shotNode("s02-frame", "S02 首帧 · 手机屏幕 · 5s", CanvasNodeType.Image, 720, 405, 0, 0);
+        const positions = layoutCanvasAuto([script, character, s01Frame, s01Video, s02Frame], []);
+
+        expect(positions.get("script")!.x).toBeLessThan(positions.get("character")!.x);
+        expect(positions.get("character")!.x).toBeLessThan(positions.get("s01-frame")!.x);
+        expect(positions.get("s01-frame")!.x).toBeLessThan(positions.get("s01-video")!.x);
+        expect(positions.get("script")!.y).toBe(positions.get("s01-frame")!.y);
+        expect(positions.get("s01-frame")!.y).toBeLessThan(positions.get("s02-frame")!.y);
+        expectNoOverlap([script, character, s01Frame, s01Video, s02Frame], positions, 24);
+    });
+
+    test("场景道具与人物资产分别落在首帧左侧的固定列", () => {
+        const frame = shotNode("frame", "S01 首帧-天台", CanvasNodeType.Image, 512, 288, 0, 0);
+        const scene = shotNode("scene", "S01 场景-天台", CanvasNodeType.Image, 512, 288, 0, 0);
+        const character = shotNode("character", "S01 角色-女主", CanvasNodeType.Image, 256, 384, 0, 0);
+        const frame2 = shotNode("frame2", "S02 首帧-夜景", CanvasNodeType.Image, 512, 288, 0, 0);
+        const positions = layoutCanvasAuto([frame, scene, character, frame2], []);
+
+        expect(positions.get("character")!.x).toBeLessThan(positions.get("scene")!.x);
+        expect(positions.get("scene")!.x).toBeLessThan(positions.get("frame")!.x);
+        expect(positions.get("character")!.y).toBe(positions.get("frame")!.y);
+        expectNoOverlap([frame, scene, character, frame2], positions, 24);
+    });
+});
+
 describe("canvas relative-layout spread", () => {
     test("keeps relative occupancy and increases the gap between neighbors", () => {
         const left: CanvasNodeData = { ...node("left", CanvasNodeType.Image, 100, 80), position: { x: 0, y: 0 } };

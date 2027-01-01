@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -131,6 +132,9 @@ func (d Descriptor) ValidatePatch(patch map[string]any) error {
 			if field.Limit > 0 && math.Abs(number) > field.Limit {
 				return fmt.Errorf("%s 字段 %s 超出允许范围（±%g）", d.Label, key, field.Limit)
 			}
+			if field.Path == "metadata.generationSpec.options.durationSeconds" && (number < 1 || number > 60) {
+				return fmt.Errorf("%s 字段 %s 须在 1-60 秒之间", d.Label, key)
+			}
 		case "boolean":
 			if _, ok := value.(bool); !ok {
 				return fmt.Errorf("%s 字段 %s 必须是布尔值", d.Label, key)
@@ -148,14 +152,15 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 	}
 	for key, value := range patch {
 		field := d.PatchFields[key]
-		if field.Path == "metadata.generationSpec.prompt" {
+		if strings.HasPrefix(field.Path, "metadata.generationSpec.") {
 			metadata, ok := node["metadata"].(map[string]any)
 			if !ok {
 				metadata = map[string]any{}
 				node["metadata"] = metadata
 			}
-			if _, ok := metadata["generationSpec"].(map[string]any); !ok {
-				metadata["generationSpec"] = map[string]any{
+			spec, ok := metadata["generationSpec"].(map[string]any)
+			if !ok {
+				spec = map[string]any{
 					"version":           float64(contract.GenerationVersion),
 					"mode":              d.GenerationMode,
 					"prompt":            "",
@@ -163,6 +168,10 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 					"referenceBindings": []any{},
 					"textInputMode":     "append-sources",
 				}
+				metadata["generationSpec"] = spec
+			}
+			if _, ok := spec["options"].(map[string]any); !ok {
+				spec["options"] = map[string]any{}
 			}
 		}
 		parts := strings.Split(field.Path, ".")
@@ -176,6 +185,13 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 			target = child
 		}
 		target[parts[len(parts)-1]] = value
+	}
+	// 同步扁平镜像字段，前端时长选择器直接读取 metadata.seconds。
+	if duration, ok := patch["durationSeconds"].(float64); ok && d.PatchFields["durationSeconds"].Path == "metadata.generationSpec.options.durationSeconds" {
+		metadata, _ := node["metadata"].(map[string]any)
+		if metadata != nil {
+			metadata["seconds"] = strconv.FormatFloat(duration, 'f', -1, 64)
+		}
 	}
 	return nil
 }

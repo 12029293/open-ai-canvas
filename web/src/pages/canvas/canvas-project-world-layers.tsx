@@ -16,6 +16,7 @@ import { batchCellAnchor, BATCH_COLUMN_HEADER_HEIGHT, BATCH_TABLE_HEADER_HEIGHT,
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
+import { collectCanvasBatchDownloadItems } from "@/lib/canvas/canvas-batch-download";
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
 import { useCanvasProgressiveNodeMount } from "./use-canvas-progressive-node-mount";
@@ -76,6 +77,7 @@ type CanvasProjectWorldLayersProps = {
     onConnectStart: (event: ReactPointerEvent, nodeId: string, handleType: "source" | "target", handleId?: string, anchorRatio?: number) => void;
     onNodeResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onToggleFrame: (nodeId: string) => void;
+    onDownloadFrameMedia?: (frameId: string) => void;
     onFolderStyleChange: (nodeId: string, style: CanvasFolderStyle) => void;
     onFolderThemeChange: (nodeId: string, theme: CanvasFolderTheme) => void;
     onNodeTitleChange: (nodeId: string, title: string) => void;
@@ -147,6 +149,14 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         if (localChildren.length) return localChildren;
         return EMPTY_CANVAS_NODES;
     };
+    const frameDownloadableCountById = useMemo(() => {
+        const result = new Map<string, number>();
+        for (const node of orderedVisibleNodes) {
+            if (!isFrameNode(node)) continue;
+            result.set(node.id, collectCanvasBatchDownloadItems(props.nodeById.values(), [node.id]).items.length);
+        }
+        return result;
+    }, [orderedVisibleNodes, props.nodeById]);
     return (
         <>
             <svg
@@ -189,6 +199,8 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                         onMouseDown={props.onNodeMouseDown}
                         onResize={props.onNodeResize}
                         onToggleCollapsed={props.onToggleFrame}
+                        onDownloadMedia={props.onDownloadFrameMedia}
+                        downloadableMediaCount={props.onDownloadFrameMedia ? frameDownloadableCountById.get(node.id) || 0 : 0}
                         onFolderStyleChange={props.onFolderStyleChange}
                         onFolderThemeChange={props.onFolderThemeChange}
                         onTitleChange={props.onNodeTitleChange}

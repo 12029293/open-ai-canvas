@@ -5,20 +5,21 @@ import { App } from "antd";
 
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { FOLDER_COLLAPSED_HEIGHT, FOLDER_COLLAPSED_WIDTH, FRAME_COLLAPSED_HEIGHT, FRAME_COLLAPSED_WIDTH, getFrameChildIds, isCanvasFolderNode, isFrameNode } from "@/lib/canvas/canvas-frame";
-import { buildCanvasMediaDownloadFileName, canDownloadCanvasNodeMedia, canvasMediaFileExtension, downloadImageConvertedToFormat, isCanvasMediaCompositePending, preferredImageDownloadFormat, withFileExtension } from "@/lib/canvas/canvas-media-download";
+import { buildCanvasMediaDownloadFileName, canvasMediaFileExtension, downloadImageConvertedToFormat, preferredImageDownloadFormat, withFileExtension } from "@/lib/canvas/canvas-media-download";
+import { buildCanvasBatchZipFileName, collectCanvasBatchDownloadItems, createBatchZipWriter, fetchCanvasBatchDownloadBytes, type CanvasBatchDownloadFailure, type CanvasBatchDownloadItem, type CanvasBatchDownloadState } from "@/lib/canvas/canvas-batch-download";
 import { resourceIdFromStorageKey, resourceFileUrl } from "@/services/api/resources";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { applyBatchPrimaryImage, applyNodeConfigPatch } from "@/lib/canvas/canvas-project-domain";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { CONTENT_MODERATION_ERROR_CODE, isContentModerationError } from "@/lib/generation-error";
-import { downloadBrowserMedia, resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/services/browser-download";
+import { downloadBrowserMedia, startBrowserDownload } from "@/services/browser-download";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { canvasEditLeases } from "@/services/canvas-edit-leases";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
 
-// Chrome 对同一页面连续触发的下载会先询问一次「下载多个文件」，间隔过短时后续点击可能被丢弃。
-const BATCH_DOWNLOAD_INTERVAL_MS = 400;
+// 批量打包下载并发拉取数：避免同时打满连接，也避免触发浏览器「下载多个文件」权限拦截。
+const BATCH_DOWNLOAD_CONCURRENCY = 4;
 
 type UseCanvasNodeEditorOptions = {
     config: AiConfig;
@@ -302,47 +303,154 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
         [canvasTitle, message],
     );
 
-    // 框选批量下载：每个媒体节点单独下载一次。先并发换取全部下载地址（资源访问请求会合并为一次），
-    // 再按固定间隔逐个交给浏览器，避免连续点击被浏览器合并或丢弃。
-    const downloadNodesMedia = useCallback(
-        async (nodes: CanvasNodeData[]) => {
-            const media = nodes.filter(canDownloadCanvasNodeMedia);
-            const pendingCount = media.filter(isCanvasMediaCompositePending).length;
-            const targets = media.filter((node) => !isCanvasMediaCompositePending(node));
-            if (!targets.length) {
-                message.warning(pendingCount ? translate("canvasPage.nodeEditor.waitCompositeDownload") : translate("canvasPage.nodeEditor.noDownloadableMedia"));
+    const [batchDownloadState, setBatchDownloadState] = useState<CanvasBatchDownloadState | null>(null);
+    const [batchDownloadModalOpen, setBatchDownloadModalOpen] = useState(false);
+    const batchDownloadAbortRef = useRef<AbortController | null>(null);
+    const batchFailedItemsRef = useRef<CanvasBatchDownloadItem[]>([]);
+    useEffect(() => () => batchDownloadAbortRef.current?.abort(), []);
+
+    const runBatchDownloadItems = useCallback(
+        async (items: CanvasBatchDownloadItem[], skippedCount: number) => {
+            batchDownloadAbortRef.current?.abort();
+            const controller = new AbortController();
+            batchDownloadAbortRef.current = controller;
+            const signal = controller.signal;
+            const zipFileName = buildCanvasBatchZipFileName(canvasTitle);
+            const zipWriter = createBatchZipWriter();
+
+            setBatchDownloadState({
+                running: true,
+                total: items.length,
+                completed: 0,
+                failed: [],
+                skipped: skippedCount,
+                currentName: "",
+                zipFileName,
+                zipBytes: 0,
+            });
+            setBatchDownloadModalOpen(true);
+
+            const results: (Uint8Array | undefined)[] = new Array(items.length);
+            const failures: CanvasBatchDownloadFailure[] = [];
+            let flushIndex = 0;
+            let nextIndex = 0;
+            let completedCount = 0;
+
+            const flushReady = () => {
+                while (flushIndex < items.length) {
+                    const data = results[flushIndex];
+                    if (!data) break;
+                    zipWriter.addFile(items[flushIndex].relativePath, data);
+                    results[flushIndex] = undefined;
+                    flushIndex += 1;
+                }
+            };
+
+            const worker = async () => {
+                while (nextIndex < items.length && !signal.aborted) {
+                    const index = nextIndex++;
+                    const item = items[index];
+                    setBatchDownloadState((prev) => (prev && prev.running ? { ...prev, currentName: item.relativePath } : prev));
+                    try {
+                        const bytes = await fetchCanvasBatchDownloadBytes(item, signal);
+                        if (signal.aborted) return;
+                        results[index] = bytes;
+                        completedCount += 1;
+                    } catch (error) {
+                        if (signal.aborted) return;
+                        const reason = error instanceof Error ? error.message : "读取失败";
+                        failures.push({ name: item.relativePath, reason, item });
+                    }
+                    flushReady();
+                    const snapshotFailures = [...failures];
+                    setBatchDownloadState((prev) => (prev && prev.running ? { ...prev, completed: completedCount, failed: snapshotFailures } : prev));
+                }
+            };
+
+            await Promise.all(Array.from({ length: Math.min(BATCH_DOWNLOAD_CONCURRENCY, items.length) }, () => worker()));
+
+            batchFailedItemsRef.current = failures.map((failure) => failure.item);
+            if (signal.aborted) {
+                zipWriter.abort();
+                setBatchDownloadState({ running: false, total: items.length, completed: completedCount, failed: failures, skipped: skippedCount, currentName: "", zipFileName, zipBytes: 0, cancelled: true });
                 return;
             }
-            const now = new Date();
-            const items = targets.map((node) => ({ node, fileName: buildCanvasMediaDownloadFileName(canvasTitle, node, now) }));
-            const resolved = await Promise.allSettled(
-                items.map(({ node, fileName }) =>
-                    resolveBrowserMediaDownloadHref({
-                        storageKey: node.metadata?.storageKey?.trim(),
-                        url: node.metadata?.content?.trim(),
-                        fileName,
-                    }),
-                ),
-            );
-            let started = 0;
-            const failures: string[] = [];
-            for (const [index, result] of resolved.entries()) {
-                if (result.status === "rejected") {
-                    failures.push(result.reason instanceof Error ? result.reason.message : translate("canvasPage.nodeEditor.downloadFailed"));
-                    continue;
-                }
-                if (started > 0) await new Promise((resolve) => window.setTimeout(resolve, BATCH_DOWNLOAD_INTERVAL_MS));
-                startBrowserDownload(result.value, items[index].fileName);
-                started += 1;
+
+            if (completedCount === 0) {
+                zipWriter.abort();
+                setBatchDownloadState({ running: false, total: items.length, completed: 0, failed: failures, skipped: skippedCount, currentName: "", zipFileName, zipBytes: 0 });
+                message.error("打包下载失败：所有文件均读取失败");
+                return;
             }
-            const skipped = nodes.length - targets.length;
-            const skippedNote = skipped ? translate("canvasPage.nodeEditor.skippedNote", { count: skipped }) : "";
-            if (!started) message.error(translate("canvasPage.nodeEditor.downloadFailedWithReason", { error: failures[0] || translate("canvasPage.nodeEditor.noDownloadableResource") }));
-            else if (failures.length) message.warning(translate("canvasPage.nodeEditor.downloadPartial", { count: started, failed: failures.length, error: failures[0], skipped: skippedNote }));
-            else message.success(translate("canvasPage.nodeEditor.downloadStarted", { count: started, skipped: skippedNote }));
+
+            const blob = zipWriter.finish();
+            const objectUrl = URL.createObjectURL(blob);
+            startBrowserDownload(objectUrl, zipFileName);
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+
+            setBatchDownloadState({
+                running: false,
+                total: items.length,
+                completed: completedCount,
+                failed: failures,
+                skipped: skippedCount,
+                currentName: "",
+                zipFileName,
+                zipBytes: blob.size,
+                saved: true,
+            });
+            if (failures.length) message.warning(`已打包下载 ${completedCount} 个文件，${failures.length} 个失败可在弹窗重试`);
+            else message.success(`已打包下载 ${completedCount} 个文件为 ZIP`);
         },
         [canvasTitle, message],
     );
+
+    // 批量打包下载：自动展开背板子项与多图叠层子图，打包为单个 ZIP 一次性交给浏览器下载。
+    const downloadNodesMediaByIds = useCallback(
+        async (ids: Iterable<string>) => {
+            const { items, skippedCount } = collectCanvasBatchDownloadItems(nodesRef.current, Array.from(new Set(ids)));
+            if (!items.length) {
+                message.warning(skippedCount ? "选区内没有已生成完成的媒体可下载（生成中或空占位节点已跳过）" : "选区内没有可下载的图片、视频或音频");
+                return;
+            }
+            await runBatchDownloadItems(items, skippedCount);
+        },
+        [message, nodesRef, runBatchDownloadItems],
+    );
+
+    const downloadNodesMedia = useCallback(
+        async (nodes: CanvasNodeData[]) => {
+            await downloadNodesMediaByIds(nodes.map((node) => node.id));
+        },
+        [downloadNodesMediaByIds],
+    );
+
+    const downloadCanvasBatchItems = useCallback(
+        async (items: CanvasBatchDownloadItem[]) => {
+            if (!items.length) {
+                message.warning("请先勾选要下载的图片或视频");
+                return;
+            }
+            await runBatchDownloadItems(items, 0);
+        },
+        [message, runBatchDownloadItems],
+    );
+
+    const cancelBatchDownload = useCallback(() => {
+        batchDownloadAbortRef.current?.abort();
+    }, []);
+
+    const closeBatchDownloadModal = useCallback(() => {
+        setBatchDownloadModalOpen(false);
+    }, []);
+
+    const retryFailedBatchDownload = useCallback(() => {
+        const failedItems = batchFailedItemsRef.current;
+        if (!failedItems.length) return;
+        // 重新走一次收集器，过滤掉已经被删除或失去资源的节点并重新去重分配路径。
+        const { items } = collectCanvasBatchDownloadItems(failedItems.map((item) => item.node));
+        void runBatchDownloadItems(items.length ? items : failedItems, 0);
+    }, [runBatchDownloadItems]);
 
     const saveNodeAsset = useCallback(
         async (node: CanvasNodeData) => {
@@ -373,9 +481,16 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
     );
 
     return {
+        batchDownloadModalOpen,
+        batchDownloadState,
+        cancelBatchDownload,
+        closeBatchDownloadModal,
+        retryFailedBatchDownload,
         collapsingBatchIds,
         downloadNodeImage,
         downloadNodesMedia,
+        downloadNodesMediaByIds,
+        downloadCanvasBatchItems,
         handleConfigNodeChange,
         handleFolderStyleChange,
         handleFolderThemeChange,

@@ -1,4 +1,5 @@
 import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
+import type { CanvasBatchDownloadItem } from "@/lib/canvas/canvas-batch-download";
 import { CanvasNodeType, type CanvasFrameColor, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position } from "@/types/canvas";
 
 type CanvasAssetCategory = NonNullable<NonNullable<CanvasNodeData["metadata"]>["assetCategory"]>;
@@ -46,8 +47,8 @@ type CanvasProjectContextMenuProps = {
     onCopySelection: () => void;
     onDeleteSelection: () => void;
     onSendToAgent: () => void;
-    downloadableSelectionCount: number;
-    onDownloadSelection: () => void;
+    downloadItems: CanvasBatchDownloadItem[];
+    onDownloadItems: (items: CanvasBatchDownloadItem[]) => void;
     /** 关联短剧时提供：图片与视频节点可采用到短剧。 */
     onAdoptToDrama?: (node: CanvasNodeData) => void;
     /** 开放短剧时提供：分镜脚本节点可交给短剧自动制作。 */
@@ -133,8 +134,8 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onCopySelection={props.onCopySelection}
             onDeleteSelection={props.onDeleteSelection}
             onSendToAgent={props.onSendToAgent}
-            downloadableSelectionCount={props.downloadableSelectionCount}
-            onDownloadSelection={props.onDownloadSelection}
+            downloadItems={props.downloadItems}
+            onDownloadItems={props.onDownloadItems}
             onAdoptToDrama={onAdoptToDrama && node && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? () => onAdoptToDrama(node) : undefined}
             onCreateDramaFromStoryboard={onCreateDramaFromStoryboard && node?.type === CanvasNodeType.Script ? () => onCreateDramaFromStoryboard(node) : undefined}
         />

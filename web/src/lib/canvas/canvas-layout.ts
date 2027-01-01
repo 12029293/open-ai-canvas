@@ -277,7 +277,107 @@ export function layoutCanvasAuto(nodes: CanvasNodeData[], connections: CanvasCon
     const candidates = nodes.filter((node) => !node.metadata?.locked && node.type !== CanvasNodeType.Frame);
     if (candidates.length < 2) return new Map<string, Position>();
     const fixed = [...obstacles, ...nodes.filter((node) => !candidates.includes(node))];
-    return layoutCanvasGraph(candidates, connections, fixed.map(canvasNodeBounds));
+    const fixedBounds = fixed.map(canvasNodeBounds);
+    const shotNumbers = new Set(candidates.map(parseShotNumber).filter((value): value is number => value !== null));
+    if (shotNumbers.size >= 2) {
+        return packLayoutBlocks([layoutShotColumnBlock(candidates)], layoutOrigin(candidates), fixedBounds);
+    }
+    return layoutCanvasGraph(candidates, connections, fixedBounds);
+}
+
+const SHOT_COLUMN_GAP = 160;
+const SHOT_ROW_GAP = 40;
+const SHOT_GROUP_GAP = 280;
+const SHOTS_PER_GROUP = 5;
+
+type ShotColumn = "script" | "character" | "scene" | "firstFrame" | "video" | "other";
+const SHOT_COLUMNS: ShotColumn[] = ["script", "character", "scene", "firstFrame", "video", "other"];
+
+/** 标题里的 S01/S02 优先，其次回退到 shotIndex（0 基）。 */
+function parseShotNumber(node: CanvasNodeData): number | null {
+    const match = (node.title || "").match(/^\s*S(\d+)/i);
+    if (match) return Number(match[1]);
+    const index = node.metadata?.shotIndex;
+    if (typeof index === "number" && Number.isFinite(index) && index >= 0) return index + 1;
+    return null;
+}
+
+/** 按示意图分成：剧本 / 人物资产 / 场景道具 / 首帧参考图 / 视频节点。 */
+function shotColumnOf(node: CanvasNodeData): ShotColumn {
+    const kind = node.metadata?.workflowKind || "";
+    const title = node.title || "";
+    if (kind === "character" || /人物|角色|立绘|资产板/.test(title)) return "character";
+    if (kind === "scene" || kind === "styleboard" || /场景|道具|五宫格/.test(title)) return "scene";
+    if (node.type === CanvasNodeType.Script || node.type === CanvasNodeType.Text || kind === "story_input" || kind === "storyboard" || kind === "script" || /剧本|分镜脚本/.test(title)) return "script";
+    if (/首帧|参考图/.test(title)) return "firstFrame";
+    if (node.type === CanvasNodeType.Video || kind === "final" || /视频|\d+\s*秒/.test(title)) return "video";
+    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Drawing || node.type === CanvasNodeType.Panorama || node.type === CanvasNodeType.ColorGrade) {
+        return node.width <= 720 ? "firstFrame" : "video";
+    }
+    if (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Script) return "script";
+    return "other";
+}
+
+/** 按镜头号从上到下逐行、按素材类型从左到右逐列排布，同一镜头的各列顶部对齐。 */
+function layoutShotColumnBlock(nodes: CanvasNodeData[]): LayoutBlock {
+    const rows = new Map<number, Map<ShotColumn, CanvasNodeData[]>>();
+    const looseByColumn = new Map<ShotColumn, CanvasNodeData[]>();
+    const columnWidth = new Map<ShotColumn, number>();
+    const shotColumns = new Set<ShotColumn>();
+    nodes.forEach((node) => {
+        const column = shotColumnOf(node);
+        const shot = parseShotNumber(node);
+        if (shot === null) {
+            if (!looseByColumn.has(column)) looseByColumn.set(column, []);
+            looseByColumn.get(column)!.push(node);
+        } else {
+            shotColumns.add(column);
+            if (!rows.has(shot)) rows.set(shot, new Map());
+            const row = rows.get(shot)!;
+            if (!row.has(column)) row.set(column, []);
+            row.get(column)!.push(node);
+        }
+        columnWidth.set(column, Math.max(columnWidth.get(column) || 0, node.width));
+    });
+    const columnX = new Map<ShotColumn, number>();
+    let x = 0;
+    SHOT_COLUMNS.forEach((column) => {
+        if (!columnWidth.has(column)) return;
+        columnX.set(column, x);
+        x += columnWidth.get(column)! + SHOT_COLUMN_GAP;
+    });
+    const positions = new Map<string, Position>();
+    let y = 0;
+    let shotRowIndex = 0;
+    [...rows.keys()].sort((a, b) => a - b).forEach((shot) => {
+        const row = rows.get(shot)!;
+        let rowHeight = 0;
+        SHOT_COLUMNS.forEach((column) => {
+            const items = row.get(column);
+            if (!items?.length) return;
+            items.sort(byOriginalPosition);
+            let itemY = y;
+            items.forEach((node) => {
+                positions.set(node.id, { x: columnX.get(column)!, y: itemY });
+                itemY += node.height + GRID_NODE_GAP;
+            });
+            rowHeight = Math.max(rowHeight, itemY - y - GRID_NODE_GAP);
+        });
+        shotRowIndex += 1;
+        y += rowHeight + (shotRowIndex % SHOTS_PER_GROUP === 0 ? SHOT_GROUP_GAP : SHOT_ROW_GAP);
+    });
+    const shotEnd = Math.max(0, y - SHOT_ROW_GAP);
+    looseByColumn.forEach((items, column) => {
+        items.sort(byOriginalPosition);
+        const startY = shotColumns.has(column) ? shotEnd + SHOT_GROUP_GAP : 0;
+        let itemY = startY;
+        items.forEach((node) => {
+            positions.set(node.id, { x: columnX.get(column)!, y: itemY });
+            itemY += node.height + GRID_NODE_GAP;
+        });
+    });
+    const height = Math.max(shotEnd, ...[...looseByColumn.values()].map((items) => items.reduce((sum, item) => sum + item.height + GRID_NODE_GAP, 0)));
+    return { positions, width: Math.max(0, x - SHOT_COLUMN_GAP), height: Math.max(0, height), anchor: layoutOrigin(nodes) };
 }
 
 export const CANVAS_SPREAD_SCALE = 1.4;

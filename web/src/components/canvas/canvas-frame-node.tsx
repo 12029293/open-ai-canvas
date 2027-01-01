@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { agentNodeEntranceDelay } from "@/lib/canvas/agent-canvas-entrance";
-import { ChevronDown, ChevronRight, Video } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { CometCard } from "@/components/ui/aceternity/comet-card";
@@ -26,6 +26,8 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     onMouseDown,
     onResize,
     onToggleCollapsed,
+    onDownloadMedia,
+    downloadableMediaCount,
     onFolderStyleChange,
     onFolderThemeChange = () => undefined,
     onTitleChange,
@@ -44,6 +46,8 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     onMouseDown: (event: ReactMouseEvent, nodeId: string) => void;
     onResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onToggleCollapsed: (nodeId: string) => void;
+    onDownloadMedia?: (frameId: string) => void;
+    downloadableMediaCount?: number;
     onFolderStyleChange: (nodeId: string, style: CanvasFolderStyle) => void;
     onFolderThemeChange?: (nodeId: string, theme: CanvasFolderTheme) => void;
     onTitleChange: (nodeId: string, title: string) => void;
@@ -281,6 +285,23 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                             <span className="ml-auto shrink-0 pr-1 text-[var(--fs-label)] tabular-nums" style={{ color: theme.node.muted }}>
                                 {childNodes.length}
                             </span>
+                            {onDownloadMedia && (downloadableMediaCount ?? 0) > 0 ? (
+                                <button
+                                    type="button"
+                                    className="mr-1 grid size-6 shrink-0 place-items-center rounded-md transition-colors hover:bg-black/10 focus-visible:outline focus-visible:outline-2 dark:hover:bg-white/10"
+                                    style={{ color: theme.node.text, outlineColor: theme.frame.activeStroke }}
+                                    title={`打包下载背板内全部媒体（含叠层共 ${downloadableMediaCount} 个文件）`}
+                                    aria-label={`打包下载背板内媒体 ${downloadableMediaCount} 个文件`}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onDownloadMedia(data.id);
+                                    }}
+                                >
+                                    <Download className="size-3.5" />
+                                </button>
+                            ) : null}
                         </div>
 
                         {collapsed ? <FramePreview nodes={childNodes} frame={data} theme={theme} /> : null}

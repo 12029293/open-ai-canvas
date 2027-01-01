@@ -291,7 +291,7 @@ func cloudAgentAllToolSchemas() []map[string]any {
 			{"properties": map[string]any{"type": map[string]any{"const": "connect_nodes"}}, "required": []string{"fromNodeId", "toNodeId"}},
 		},
 	}
-	add("canvas_apply_ops", "建空节点、编辑或连线，生成用 generate_media。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。更新按能力填 patch（坐标、视频首尾帧等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:<rowId>\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:<rowId>\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。", map[string]any{"snapshotHash": str("先读 canvas_get_state 取 snapshotHash"), "ops": map[string]any{"type": "array", "maxItems": 20, "items": opItem}}, "snapshotHash", "ops")
+	add("canvas_apply_ops", "建空节点、编辑或连线，生成用 generate_media。禁删除、任意 metadata 和媒体 URL。省略 x/y 自动排位，批量排位用 canvas_arrange_nodes。新建/更新均可带 patch（坐标、首尾帧、视频时长等）。镜头绑定示例：资产→分镜 {\"toHandleId\":\"row:<rowId>\"}，输出示例：分镜→图片/视频 {\"fromHandleId\":\"row:<rowId>\"}。rowId 取读取结果，不是镜头编号，整表用 storyboard:context。来源须 canSource，目标须 canTarget 并接受来源 inputKind。连线不改变已提交任务。", map[string]any{"snapshotHash": str("先读 canvas_get_state 取 snapshotHash"), "ops": map[string]any{"type": "array", "maxItems": 20, "items": opItem}}, "snapshotHash", "ops")
 	add("canvas_arrange_nodes", "整理节点位置：只改坐标，不改内容、不改/建连线、不增删；先读并传 snapshotHash。mode 默认 auto（有连线按依赖，否则按媒体类型分区）；groups 为横向分带（label 展示名，可覆盖组 mode）。省略 nodeIds 整理全部可整理节点（跳过锁定、容器、批次子节点、已归属背板）；align 对齐/等距，dryRun 仅预演；最多50节点；单节点用 update_node x/y。", map[string]any{
 		"snapshotHash": str("最近一次画布读取的 snapshotHash"),
 		"nodeIds":      map[string]any{"type": "array", "maxItems": cloudAgentArrangeMaxNodes, "items": str("节点ID；省略=全部可整理")},
@@ -490,6 +490,9 @@ func cloudAgentPatchSchema() map[string]any {
 		}
 		for key, field := range descriptor.PatchFields {
 			property := map[string]any{"type": field.Kind}
+			if key == "durationSeconds" && field.Description != "" {
+				property["description"] = field.Description
+			}
 			if field.Kind == "string" && field.MaxRunes > 0 {
 				property["maxLength"] = field.MaxRunes
 			}

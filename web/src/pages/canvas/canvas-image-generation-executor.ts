@@ -183,7 +183,7 @@ export async function executeImageGeneration(
         ...workingNodes.map((node) => {
             if (node.id !== nodeId) return node;
             if (isConfigNode) return { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, errorDetails: undefined } };
-            if (reuseSourceNode) return { ...node, position: rootNode.position, width: rootNode.width, height: rootNode.height, title: rootNode.title, metadata: rootNode.metadata };
+            if (reuseSourceNode) return { ...node, position: node.position, width: sourceNode!.width, height: sourceNode!.height, title: rootNode.title, metadata: rootNode.metadata };
             if (isImageNode) return node;
             const sourceTitle = manualNodeTitle(node);
             return {
